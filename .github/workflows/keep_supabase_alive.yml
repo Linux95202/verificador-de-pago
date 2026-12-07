@@ -1,0 +1,16 @@
+name: Keep Supabase Alive
+
+on:
+  schedule:
+    # Se ejecuta cada 12 horas para evitar que Supabase Free se pause tras 7 días
+    - cron: "0 */12 * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Vercel keepalive endpoint
+        run: |
+          curl -fsSL "https://verificador-de-pago.vercel.app/api/keepalive"
+          echo ""

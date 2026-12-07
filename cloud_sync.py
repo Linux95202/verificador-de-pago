@@ -280,6 +280,15 @@ def sb_set_setting(key: str, value: str) -> None:
     )
 
 
+def sb_keepalive_ping() -> bool:
+    """Ejecuta una consulta mínima en Supabase para evitar pausa por inactividad (7 días)."""
+    if not is_supabase_enabled():
+        return False
+    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/bot_verif_settings?select=key&limit=1"
+    _http_json(url, method="GET", headers=_sb_headers(), timeout=10)
+    return True
+
+
 def push_to_google_apps_script(items: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Envía transacciones extraídas al Web App de Google Apps Script."""
     url, token = get_gas_config()

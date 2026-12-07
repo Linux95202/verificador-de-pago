@@ -26,6 +26,7 @@ from cloud_sync import (
     is_supabase_enabled,
     notify_gas_event,
     push_to_google_apps_script,
+    sb_keepalive_ping,
     test_gas_connection,
 )
 from config import API_SECRET_KEY, BASE_DIR, DATA_DIR, DEFAULT_AMOUNT_TOLERANCE, HOST, IS_VERCEL, PORT
@@ -222,6 +223,18 @@ async def health() -> dict[str, Any]:
         "google_script_enabled": is_gas_enabled(),
         "session": session_manager.get_state(),
     }
+
+
+@app.get("/api/keepalive")
+async def keepalive() -> dict[str, Any]:
+    """Endpoint ligero para mantener Supabase activo 24/7 sin exponer datos."""
+    ping_ok = False
+    if is_supabase_enabled():
+        try:
+            ping_ok = sb_keepalive_ping()
+        except Exception:
+            ping_ok = False
+    return {"ok": True, "supabase_active": ping_ok}
 
 
 def _set_session_cookie(response: JSONResponse, username: str) -> None:
