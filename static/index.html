@@ -6,84 +6,91 @@
   <title>Verificador de Pagos Prexpe</title>
   <style>
     :root {
-      --bg: #070b14;
-      --card: #101729;
-      --border: #233256;
-      --text: #f1f5ff;
-      --muted: #94a3c8;
-      --accent: #6366f1;
-      --accent-2: #06b6d4;
-      --accent-hover: #818cf8;
-      --ok: #10b981;
+      --bg: #000000;
+      --card: #0a0a0a;
+      --border: #222222;
+      --text: #ffffff;
+      --muted: #8a8a8a;
+      --accent: #ffffff;
+      --ok: #22c55e;
       --warn: #f59e0b;
-      --err: #f43f5e;
+      --err: #ef4444;
     }
     * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
     body {
       margin: 0;
-      background: radial-gradient(circle at top right, rgba(6,182,212,.14), transparent 42%),
-                  radial-gradient(circle at top left, rgba(99,102,241,.18), transparent 45%),
-                  var(--bg);
+      background:
+        radial-gradient(ellipse 80% 45% at 50% -10%, rgba(255,255,255,0.08), transparent),
+        linear-gradient(to right, rgba(255,255,255,0.02) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255,255,255,0.02) 1px, transparent 1px),
+        var(--bg);
+      background-size: 100% 100%, 40px 40px, 40px 40px, 100% 100%;
       color: var(--text);
-      padding: 24px;
+      padding: 28px 24px;
       min-height: 100vh;
     }
     .container { max-width: 1180px; margin: 0 auto; display: grid; gap: 20px; }
-    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
+      padding-bottom: 14px; border-bottom: 1px solid var(--border);
+    }
     h1 {
-      margin: 0; font-size: 1.55rem;
-      background: linear-gradient(90deg, #fff, #a5b4fc, #67e8f9);
+      margin: 0; font-size: 1.6rem; font-weight: 700; letter-spacing: -0.02em;
+      background: linear-gradient(180deg, #ffffff 0%, #a3a3a3 100%);
       -webkit-background-clip: text; -webkit-text-fill-color: transparent;
     }
-    .sub { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
-    .badge { padding: 6px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
-    .badge.ACTIVE { background: rgba(16,185,129,.16); color: #34d399; border: 1px solid rgba(16,185,129,.45); }
-    .badge.NEEDS_LOGIN { background: rgba(245,158,11,.16); color: #fbbf24; border: 1px solid rgba(245,158,11,.45); }
-    .badge.DISCONNECTED { background: rgba(244,63,94,.16); color: #fb7185; border: 1px solid rgba(244,63,94,.45); }
+    .sub { color: var(--muted); font-size: 0.88rem; margin-top: 4px; }
+    .badge {
+      padding: 6px 13px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 6px; letter-spacing: 0.01em;
+    }
+    .badge.ACTIVE { background: rgba(255,255,255,.1); color: #ffffff; border: 1px solid rgba(255,255,255,.45); }
+    .badge.NEEDS_LOGIN { background: rgba(255,255,255,.04); color: #d4d4d4; border: 1px solid #333333; }
+    .badge.DISCONNECTED { background: rgba(255,255,255,.02); color: #8a8a8a; border: 1px solid #262626; }
     .grid { display: grid; grid-template-columns: 1fr 1.2fr; gap: 20px; }
     @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
     .card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px;
-      box-shadow: 0 8px 28px rgba(0,0,0,.28);
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.06), 0 12px 32px rgba(0,0,0,0.65);
     }
-    .card h2 { margin: 0 0 12px; font-size: 1.05rem; color: #e2e8ff; }
+    .card h2 { margin: 0 0 12px; font-size: 1.05rem; color: #ffffff; letter-spacing: -0.01em; }
     .actions { display: flex; flex-wrap: wrap; gap: 10px; }
     button {
-      background: linear-gradient(135deg, var(--accent), var(--accent-2));
-      color: #fff; border: none; border-radius: 9px;
-      padding: 10px 16px; font-weight: 600; cursor: pointer; transition: opacity .15s;
+      background: #ffffff; color: #000000; border: 1px solid #ffffff; border-radius: 9px;
+      padding: 10px 16px; font-weight: 700; cursor: pointer; transition: background .15s, color .15s;
     }
-    button:hover { opacity: .92; }
-    button.secondary { background: #192442; border: 1px solid var(--border); }
-    button.secondary:hover { background: #23325a; }
+    button:hover { background: #e5e5e5; border-color: #e5e5e5; }
+    button.secondary { background: #111111; color: #ffffff; border: 1px solid #2e2e2e; font-weight: 600; }
+    button.secondary:hover { background: #1d1d1d; border-color: #444444; }
     .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 4px; }
+    label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 5px; }
     input, select {
-      width: 100%; background: #0d1326; color: var(--text); border: 1px solid var(--border);
-      border-radius: 8px; padding: 9px 10px; font-size: 0.92rem;
+      width: 100%; background: #000000; color: #ffffff; border: 1px solid #262626;
+      border-radius: 8px; padding: 10px 12px; font-size: 0.92rem; outline: none;
     }
+    input:focus, select:focus { border-color: #ffffff; }
     .result-box {
       margin-top: 14px; padding: 12px; border-radius: 10px; font-size: 0.9rem; display: none;
     }
-    .result-box.ok { display: block; background: rgba(16,185,129,.12); border: 1px solid rgba(16,185,129,.4); color: #a7f3d0; }
-    .result-box.fail { display: block; background: rgba(239,68,68,.12); border: 1px solid rgba(239,68,68,.4); color: #fecaca; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
-    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
-    th { color: var(--muted); font-weight: 600; }
+    .result-box.ok { display: block; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.35); color: #ffffff; }
+    .result-box.fail { display: block; background: rgba(239,68,68,.12); border: 1px solid rgba(239,68,68,.45); color: #fecaca; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: 11px 8px; border-bottom: 1px solid #1a1a1a; }
+    th { color: var(--muted); font-weight: 600; text-transform: uppercase; font-size: 0.74rem; letter-spacing: 0.05em; }
     .amt-in { color: var(--ok); font-weight: 700; }
     .amt-out { color: var(--err); font-weight: 700; }
-    .pill { font-size: 0.75rem; padding: 3px 8px; border-radius: 999px; background: #1e2847; color: var(--muted); }
-    .pill.used { background: rgba(16,185,129,.15); color: var(--ok); }
-    code { background: #0d1326; padding: 2px 6px; border-radius: 6px; color: #c4b5fd; }
+    .pill { font-size: 0.75rem; padding: 3px 9px; border-radius: 999px; background: #161616; color: #a3a3a3; border: 1px solid #262626; }
+    .pill.used { background: #ffffff; color: #000000; border-color: #ffffff; font-weight: 700; }
+    code { background: #141414; border: 1px solid #262626; padding: 2px 7px; border-radius: 6px; color: #ffffff; }
     .tabs {
       display: flex; flex-wrap: wrap; gap: 8px; border-bottom: 1px solid var(--border); padding-bottom: 12px;
     }
     .tab-btn {
-      background: #131a30; color: var(--muted); border: 1px solid var(--border);
-      padding: 9px 16px; border-radius: 10px; font-size: 0.9rem; font-weight: 600; cursor: pointer;
+      background: #0a0a0a; color: var(--muted); border: 1px solid #222222;
+      padding: 9px 16px; border-radius: 10px; font-size: 0.88rem; font-weight: 600; cursor: pointer;
     }
-    .tab-btn:hover { color: var(--text); background: #1c2645; }
-    .tab-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .tab-btn:hover { color: #ffffff; background: #151515; border-color: #3a3a3a; }
+    .tab-btn.active { background: #ffffff; color: #000000; border-color: #ffffff; font-weight: 700; }
     .tab-panel { display: none; gap: 20px; }
     .tab-panel.active { display: grid; }
   </style>
