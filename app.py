@@ -1,5 +1,6 @@
 """API FastAPI y servidor del panel web para verificación de pagos Prexpe."""
 
+import asyncio
 import json
 import os
 from contextlib import asynccontextmanager
@@ -390,9 +391,12 @@ async def api_create_order(payload: CreateOrderRequest) -> dict[str, Any]:
 
 @app.post("/api/orders/{order_id}/confirm", dependencies=[Depends(require_api_key)])
 async def api_confirm_order(order_id: str) -> dict[str, Any]:
-    """Botón 'Ya pagué': sincroniza Prexpe si el worker está activo y valida el pedido."""
+    """Botón 'Ya pagué': sincroniza rápido (máx 4s) sin bloquear ni fallar y valida el pedido."""
     if not IS_VERCEL and session_manager.status == "ACTIVE":
-        await session_manager.sync_transactions()
+        try:
+            await asyncio.wait_for(session_manager.sync_transactions(), timeout=4.0)
+        except Exception:
+            pass
     try:
         return confirm_payment_order(order_id)
     except KeyError as exc:
