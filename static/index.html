@@ -61,7 +61,30 @@
   </style>
 </head>
 <body>
-  <div class="container">
+  <div id="authGate" class="container" style="max-width:460px; margin-top:60px; display:none;">
+    <div class="card">
+      <h2 id="authTitle">Acceso Seguro al Panel</h2>
+      <div id="authSub" class="sub" style="margin-bottom:14px;">
+        Inicia sesión para administrar tus pagos y credenciales.
+      </div>
+      <form id="authForm" onsubmit="submitPanelAuth(event)">
+        <div style="display:grid; gap:12px;">
+          <div>
+            <label>Usuario Administrador</label>
+            <input type="text" id="panelUser" value="admin" required />
+          </div>
+          <div>
+            <label>Contraseña (mín. 8 caracteres)</label>
+            <input type="password" id="panelPass" placeholder="••••••••" minlength="8" required />
+          </div>
+          <button type="submit" id="authBtn">Ingresar al Panel</button>
+        </div>
+      </form>
+      <div id="authResult" class="result-box"></div>
+    </div>
+  </div>
+
+  <div id="appContainer" class="container" style="display:none;">
     <header>
       <div>
         <h1>Verificador Automático de Pagos — Prexpe</h1>
@@ -71,8 +94,34 @@
         <span id="statusBadge" class="badge DISCONNECTED">Desconectado</span>
         <button onclick="startBrowser()">Abrir Prexpe / Iniciar Sesión</button>
         <button class="secondary" onclick="syncNow()">Sincronizar Ahora</button>
+        <button class="secondary" onclick="toggleChangePass()">Cambiar Contraseña</button>
+        <button class="secondary" onclick="logoutPanel()">Salir</button>
       </div>
     </header>
+
+    <div class="card" id="changePassCard" style="display:none;">
+      <h2>Cambiar Contraseña del Panel</h2>
+      <form onsubmit="changePanelPassword(event)">
+        <div class="form-grid" style="grid-template-columns: 1fr 1fr 1fr auto; align-items:end;">
+          <div>
+            <label>Contraseña actual</label>
+            <input type="password" id="cpCurrent" required />
+          </div>
+          <div>
+            <label>Nueva contraseña (mín. 8)</label>
+            <input type="password" id="cpNew" minlength="8" required />
+          </div>
+          <div>
+            <label>Confirmar nueva</label>
+            <input type="password" id="cpConfirm" minlength="8" required />
+          </div>
+          <div>
+            <button type="submit">Actualizar</button>
+          </div>
+        </div>
+      </form>
+      <div id="cpResult" class="result-box"></div>
+    </div>
 
     <div class="card" id="loginCard">
       <h2>Conectar Cuenta Prexpe (Directo desde el Panel)</h2>
@@ -395,8 +444,96 @@
       return String(str || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
     }
 
-    refreshAll();
-    setInterval(refreshAll, 10000);
+    let needsSetup = false;
+    let pollTimer = null;
+
+    async function checkPanelAuth() {
+      const res = await fetch('/api/auth/status');
+      const data = await res.json();
+      needsSetup = !!data.needs_setup;
+      if (data.authenticated) {
+        document.getElementById('authGate').style.display = 'none';
+        document.getElementById('appContainer').style.display = 'grid';
+        await refreshAll();
+        if (!pollTimer) pollTimer = setInterval(refreshAll, 10000);
+      } else {
+        document.getElementById('appContainer').style.display = 'none';
+        document.getElementById('authGate').style.display = 'grid';
+        document.getElementById('authTitle').textContent = needsSetup
+          ? 'Configurar Contraseña de Administrador'
+          : 'Acceso Seguro al Panel';
+        document.getElementById('authSub').textContent = needsSetup
+          ? 'Primera vez: crea tu contraseña segura (se cifra con PBKDF2-SHA256).'
+          : 'Inicia sesión para administrar tus pagos y credenciales.';
+        document.getElementById('authBtn').textContent = needsSetup
+          ? 'Crear Administrador e Ingresar'
+          : 'Ingresar al Panel';
+      }
+    }
+
+    async function submitPanelAuth(e) {
+      e.preventDefault();
+      const box = document.getElementById('authResult');
+      box.className = 'result-box';
+      box.style.display = 'none';
+      const endpoint = needsSetup ? '/api/auth/setup' : '/api/auth/login';
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: document.getElementById('panelUser').value,
+          password: document.getElementById('panelPass').value
+        })
+      });
+      const data = await res.json();
+      document.getElementById('panelPass').value = '';
+      if (!res.ok) {
+        box.className = 'result-box fail';
+        box.style.display = 'block';
+        box.textContent = data.detail || 'Error de acceso.';
+        return;
+      }
+      await checkPanelAuth();
+    }
+
+    function toggleChangePass() {
+      const el = document.getElementById('changePassCard');
+      el.style.display = el.style.display === 'none' ? 'block' : 'none';
+    }
+
+    async function changePanelPassword(e) {
+      e.preventDefault();
+      const box = document.getElementById('cpResult');
+      const cur = document.getElementById('cpCurrent').value;
+      const nw = document.getElementById('cpNew').value;
+      const cf = document.getElementById('cpConfirm').value;
+      if (nw !== cf) {
+        box.className = 'result-box fail';
+        box.style.display = 'block';
+        box.textContent = 'La nueva contraseña y su confirmación no coinciden.';
+        return;
+      }
+      const res = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ current_password: cur, new_password: nw })
+      });
+      const data = await res.json();
+      document.getElementById('cpCurrent').value = '';
+      document.getElementById('cpNew').value = '';
+      document.getElementById('cpConfirm').value = '';
+      box.className = 'result-box ' + (res.ok ? 'ok' : 'fail');
+      box.style.display = 'block';
+      box.textContent = res.ok ? data.message : (data.detail || 'No se pudo cambiar la contraseña.');
+    }
+
+    async function logoutPanel() {
+      await fetch('/api/auth/logout', { method: 'POST' });
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      await checkPanelAuth();
+    }
+
+    checkPanelAuth();
   </script>
 </body>
 </html>

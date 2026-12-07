@@ -14,12 +14,15 @@ from cloud_sync import (
     sb_create_order,
     sb_find_matching_transaction,
     sb_get_order,
+    sb_get_panel_user,
+    sb_has_any_panel_user,
     sb_list_orders,
     sb_list_transactions,
     sb_list_verifications,
     sb_log_verification,
     sb_mark_transaction_verified,
     sb_update_order,
+    sb_upsert_panel_user,
     sb_upsert_transactions,
 )
 from config import DB_PATH, IS_VERCEL, ensure_directories
@@ -103,6 +106,13 @@ def init_db() -> None:
                 matched_tx_hash TEXT DEFAULT NULL,
                 expires_at TEXT NOT NULL,
                 created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS panel_users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
             """
@@ -430,3 +440,42 @@ def list_orders(limit: int = 50) -> list[dict[str, Any]]:
             "SELECT * FROM payment_orders ORDER BY id DESC LIMIT ?", (limit,)
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+def get_panel_user(username: str) -> dict[str, Any] | None:
+    if is_supabase_enabled():
+        return sb_get_panel_user(username)
+
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM panel_users WHERE username = ?", (username,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def has_any_panel_user() -> bool:
+    if is_supabase_enabled():
+        return sb_has_any_panel_user()
+
+    with get_connection() as conn:
+        row = conn.execute("SELECT id FROM panel_users LIMIT 1").fetchone()
+    return row is not None
+
+
+def upsert_panel_user(username: str, password_hash: str) -> None:
+    if is_supabase_enabled():
+        sb_upsert_panel_user(username, password_hash)
+        return
+
+    now = _utc_now_iso()
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO panel_users (username, password_hash, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(username) DO UPDATE SET
+                password_hash = excluded.password_hash,
+                updated_at = excluded.updated_at
+            """,
+            (username, password_hash, now),
+        )

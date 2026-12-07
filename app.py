@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -20,8 +20,28 @@ from api_auth import (
 from browser_session import PrexpeSessionManager
 from cloud_sync import is_gas_enabled, is_supabase_enabled
 from config import API_SECRET_KEY, BASE_DIR, DATA_DIR, DEFAULT_AMOUNT_TOLERANCE, HOST, IS_VERCEL, PORT
+from panel_auth import (
+    COOKIE_NAME,
+    SESSION_TTL_SECONDS,
+    check_rate_limit,
+    clear_failed_attempts,
+    create_session_token,
+    hash_password,
+    record_failed_attempt,
+    verify_password,
+    verify_session_token,
+)
 from security import save_encrypted_note
-from storage import get_order, init_db, list_orders, list_transactions, list_verifications
+from storage import (
+    get_order,
+    get_panel_user,
+    has_any_panel_user,
+    init_db,
+    list_orders,
+    list_transactions,
+    list_verifications,
+    upsert_panel_user,
+)
 from verifier import confirm_payment_order, create_payment_order, verify_payment
 
 session_manager = PrexpeSessionManager()
@@ -53,6 +73,15 @@ STATIC_DIR = BASE_DIR / "static"
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
+def require_panel_session(request: Request) -> str:
+    """Exige cookie HttpOnly firmada del panel web."""
+    token = request.cookies.get(COOKIE_NAME)
+    username = verify_session_token(token)
+    if not username:
+        raise HTTPException(status_code=401, detail="Sesión del panel no iniciada o expirada.")
+    return username
+
+
 async def require_api_key(
     request: Request,
     x_api_key: str | None = Header(default=None),
@@ -60,7 +89,10 @@ async def require_api_key(
     x_signature: str | None = Header(default=None),
     x_api_secret: str | None = Header(default=None),
 ) -> None:
-    """Protege endpoints con credenciales estilo Binance (API Key + HMAC-SHA256) o API_SECRET_KEY."""
+    """Protege endpoints con credenciales estilo Binance (API Key + HMAC-SHA256) o sesión del panel."""
+    if verify_session_token(request.cookies.get(COOKIE_NAME)):
+        return
+
     if API_SECRET_KEY and x_api_key == API_SECRET_KEY:
         return
 
@@ -123,6 +155,16 @@ class CreateOrderRequest(BaseModel):
     ttl_minutes: int = Field(default=10, ge=1, le=120, description="Minutos de validez del pedido")
 
 
+class PanelAuthRequest(BaseModel):
+    username: str = Field(default="admin", min_length=3, max_length=40)
+    password: str = Field(..., min_length=8, max_length=128)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
 @app.get("/")
 @app.get("/api/index")
 async def index() -> FileResponse:
@@ -138,6 +180,82 @@ async def health() -> dict[str, Any]:
         "google_script_enabled": is_gas_enabled(),
         "session": session_manager.get_state(),
     }
+
+
+def _set_session_cookie(response: JSONResponse, username: str) -> None:
+    token = create_session_token(username)
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=token,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=IS_VERCEL,
+    )
+
+
+@app.get("/api/auth/status")
+async def auth_status(request: Request) -> dict[str, Any]:
+    username = verify_session_token(request.cookies.get(COOKIE_NAME))
+    return {
+        "authenticated": bool(username),
+        "username": username,
+        "needs_setup": not has_any_panel_user(),
+    }
+
+
+@app.post("/api/auth/setup")
+async def auth_setup(payload: PanelAuthRequest) -> JSONResponse:
+    """Configura el primer usuario administrador (solo funciona si aún no existe ninguno)."""
+    if has_any_panel_user():
+        raise HTTPException(status_code=400, detail="El administrador ya fue configurado.")
+    pw_hash = hash_password(payload.password)
+    uname = payload.username.strip().lower()
+    upsert_panel_user(uname, pw_hash)
+    res = JSONResponse({"ok": True, "username": uname, "message": "Administrador creado."})
+    _set_session_cookie(res, uname)
+    return res
+
+
+@app.post("/api/auth/login")
+async def auth_login(request: Request, payload: PanelAuthRequest) -> JSONResponse:
+    ip = request.client.host if request.client else "unknown"
+    if not check_rate_limit(ip):
+        raise HTTPException(
+            status_code=429,
+            detail="Demasiados intentos fallidos. Espera 5 minutos.",
+        )
+
+    uname = payload.username.strip().lower()
+    user = get_panel_user(uname)
+    if not user or not verify_password(payload.password, user["password_hash"]):
+        record_failed_attempt(ip)
+        raise HTTPException(status_code=401, detail="Usuario o contraseña incorrectos.")
+
+    clear_failed_attempts(ip)
+    res = JSONResponse({"ok": True, "username": uname})
+    _set_session_cookie(res, uname)
+    return res
+
+
+@app.post("/api/auth/logout")
+async def auth_logout() -> JSONResponse:
+    res = JSONResponse({"ok": True})
+    res.delete_cookie(COOKIE_NAME)
+    return res
+
+
+@app.post("/api/auth/change-password")
+async def auth_change_password(
+    payload: ChangePasswordRequest,
+    username: str = Depends(require_panel_session),
+) -> dict[str, Any]:
+    user = get_panel_user(username)
+    if not user or not verify_password(payload.current_password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="La contraseña actual es incorrecta.")
+    new_hash = hash_password(payload.new_password)
+    upsert_panel_user(username, new_hash)
+    return {"ok": True, "message": "Contraseña actualizada correctamente."}
 
 
 @app.post("/api/session/start", dependencies=[Depends(require_api_key)])
@@ -266,7 +384,7 @@ async def api_list_orders(limit: int = 50) -> dict[str, Any]:
     return {"items": items, "count": len(items)}
 
 
-@app.get("/api/keys/status")
+@app.get("/api/keys/status", dependencies=[Depends(require_panel_session)])
 async def api_keys_status() -> dict[str, Any]:
     creds = get_active_credentials()
     if not creds:
@@ -278,7 +396,7 @@ async def api_keys_status() -> dict[str, Any]:
     }
 
 
-@app.post("/api/keys/generate")
+@app.post("/api/keys/generate", dependencies=[Depends(require_panel_session)])
 async def api_keys_generate() -> dict[str, Any]:
     """Genera un nuevo par API Key + API Secret estilo Binance (cifrado con DPAPI en local)."""
     if IS_VERCEL:
@@ -295,7 +413,7 @@ async def api_keys_generate() -> dict[str, Any]:
     }
 
 
-@app.delete("/api/keys")
+@app.delete("/api/keys", dependencies=[Depends(require_panel_session)])
 async def api_keys_revoke() -> dict[str, Any]:
     removed = revoke_api_credentials()
     return {"ok": True, "revoked": removed}

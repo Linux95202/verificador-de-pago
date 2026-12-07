@@ -210,6 +210,30 @@ def sb_list_orders(limit: int = 50) -> list[dict[str, Any]]:
     return res if isinstance(res, list) else []
 
 
+def sb_get_panel_user(username: str) -> dict[str, Any] | None:
+    query = urllib.parse.urlencode([("select", "*"), ("username", f"eq.{username}"), ("limit", "1")])
+    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/bot_verif_panel_users?{query}"
+    res = _http_json(url, method="GET", headers=_sb_headers())
+    return res[0] if isinstance(res, list) and res else None
+
+
+def sb_has_any_panel_user() -> bool:
+    query = urllib.parse.urlencode([("select", "id"), ("limit", "1")])
+    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/bot_verif_panel_users?{query}"
+    res = _http_json(url, method="GET", headers=_sb_headers())
+    return bool(isinstance(res, list) and len(res) > 0)
+
+
+def sb_upsert_panel_user(username: str, password_hash: str) -> None:
+    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/bot_verif_panel_users?on_conflict=username"
+    _http_json(
+        url,
+        method="POST",
+        headers=_sb_headers("resolution=merge-duplicates,return=minimal"),
+        payload={"username": username, "password_hash": password_hash},
+    )
+
+
 def push_to_google_apps_script(items: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Envía transacciones extraídas al Web App de Google Apps Script."""
     if not is_gas_enabled() or not items:

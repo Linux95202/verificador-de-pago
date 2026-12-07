@@ -199,6 +199,44 @@ class TestPrexpeVerificador(unittest.TestCase):
             self.assertEqual(ok_res.status_code, 200)
             self.assertTrue(ok_res.json()["ok"])
 
+    def test_panel_auth_setup_login_and_change_password(self) -> None:
+        client = TestClient(app)
+
+        # Estado inicial requiere setup
+        st = client.get("/api/auth/status")
+        self.assertEqual(st.status_code, 200)
+        self.assertTrue(st.json()["needs_setup"])
+
+        # Setup inicial
+        setup = client.post(
+            "/api/auth/setup",
+            json={"username": "admin", "password": "ClaveInicial123"},
+        )
+        self.assertEqual(setup.status_code, 200)
+
+        # Cambiar contraseña desde el panel autenticado
+        chg = client.post(
+            "/api/auth/change-password",
+            json={"current_password": "ClaveInicial123", "new_password": "NuevaClaveSegura456"},
+        )
+        self.assertEqual(chg.status_code, 200)
+        self.assertTrue(chg.json()["ok"])
+
+        # Logout y login con la nueva contraseña
+        client.post("/api/auth/logout")
+        bad_login = client.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": "ClaveInicial123"},
+        )
+        self.assertEqual(bad_login.status_code, 401)
+
+        ok_login = client.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": "NuevaClaveSegura456"},
+        )
+        self.assertEqual(ok_login.status_code, 200)
+        self.assertTrue(ok_login.json()["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()
