@@ -1,5 +1,5 @@
--- Ejecutar en el SQL Editor de Supabase
-CREATE TABLE IF NOT EXISTS public.transactions (
+-- Ejecutar en el SQL Editor de Supabase (prefijo bot_verif_ para aislarlo de otros proyectos)
+CREATE TABLE IF NOT EXISTS public.bot_verif_transactions (
     id BIGSERIAL PRIMARY KEY,
     tx_hash TEXT NOT NULL UNIQUE,
     tx_date DATE NOT NULL,
@@ -14,10 +14,10 @@ CREATE TABLE IF NOT EXISTS public.transactions (
     verified_for_order TEXT DEFAULT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_tx_lookup
-    ON public.transactions (direction, currency, amount, tx_date);
+CREATE INDEX IF NOT EXISTS idx_bot_verif_tx_lookup
+    ON public.bot_verif_transactions (direction, currency, amount, tx_date);
 
-CREATE TABLE IF NOT EXISTS public.payment_verifications (
+CREATE TABLE IF NOT EXISTS public.bot_verif_verifications (
     id BIGSERIAL PRIMARY KEY,
     order_id TEXT DEFAULT NULL,
     expected_amount NUMERIC(12, 2) NOT NULL,
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS public.payment_verifications (
     verified_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS public.payment_orders (
+CREATE TABLE IF NOT EXISTS public.bot_verif_orders (
     id BIGSERIAL PRIMARY KEY,
     order_id TEXT NOT NULL UNIQUE,
     amount NUMERIC(12, 2) NOT NULL,

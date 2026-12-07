@@ -57,7 +57,7 @@ def _sb_headers(prefer: str | None = None) -> dict[str, str]:
 def sb_upsert_transactions(items: list[dict[str, Any]]) -> dict[str, int]:
     if not items:
         return {"inserted": 0, "existing": 0}
-    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/transactions?on_conflict=tx_hash"
+    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/bot_verif_transactions?on_conflict=tx_hash"
     rows = [
         {
             "tx_hash": item["tx_hash"],
@@ -97,7 +97,7 @@ def sb_list_transactions(
     if only_unclaimed:
         params.append(("verified_for_order", "is.null"))
     query = urllib.parse.urlencode(params)
-    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/transactions?{query}"
+    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/bot_verif_transactions?{query}"
     res = _http_json(url, method="GET", headers=_sb_headers())
     return res if isinstance(res, list) else []
 
@@ -130,7 +130,7 @@ def sb_find_matching_transaction(
         params.append(("tx_date", f"lte.{date_to}"))
 
     query = urllib.parse.urlencode(params)
-    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/transactions?{query}"
+    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/bot_verif_transactions?{query}"
     rows = _http_json(url, method="GET", headers=_sb_headers()) or []
     if reference_text:
         needle = reference_text.strip().lower()
@@ -144,7 +144,7 @@ def sb_find_matching_transaction(
 
 def sb_mark_transaction_verified(tx_hash: str, order_id: str) -> None:
     query = urllib.parse.urlencode({"tx_hash": f"eq.{tx_hash}"})
-    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/transactions?{query}"
+    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/bot_verif_transactions?{query}"
     _http_json(
         url,
         method="PATCH",
@@ -154,7 +154,7 @@ def sb_mark_transaction_verified(tx_hash: str, order_id: str) -> None:
 
 
 def sb_log_verification(data: dict[str, Any]) -> dict[str, Any]:
-    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/payment_verifications"
+    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/bot_verif_verifications"
     res = _http_json(
         url,
         method="POST",
@@ -168,13 +168,13 @@ def sb_list_verifications(limit: int = 50) -> list[dict[str, Any]]:
     query = urllib.parse.urlencode(
         [("select", "*"), ("order", "id.desc"), ("limit", str(limit))]
     )
-    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/payment_verifications?{query}"
+    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/bot_verif_verifications?{query}"
     res = _http_json(url, method="GET", headers=_sb_headers())
     return res if isinstance(res, list) else []
 
 
 def sb_create_order(order: dict[str, Any]) -> dict[str, Any]:
-    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/payment_orders"
+    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/bot_verif_orders"
     res = _http_json(
         url,
         method="POST",
@@ -186,14 +186,14 @@ def sb_create_order(order: dict[str, Any]) -> dict[str, Any]:
 
 def sb_get_order(order_id: str) -> dict[str, Any] | None:
     query = urllib.parse.urlencode([("select", "*"), ("order_id", f"eq.{order_id}"), ("limit", "1")])
-    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/payment_orders?{query}"
+    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/bot_verif_orders?{query}"
     res = _http_json(url, method="GET", headers=_sb_headers())
     return res[0] if isinstance(res, list) and res else None
 
 
 def sb_update_order(order_id: str, fields: dict[str, Any]) -> dict[str, Any] | None:
     query = urllib.parse.urlencode({"order_id": f"eq.{order_id}"})
-    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/payment_orders?{query}"
+    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/bot_verif_orders?{query}"
     res = _http_json(
         url,
         method="PATCH",
@@ -205,7 +205,7 @@ def sb_update_order(order_id: str, fields: dict[str, Any]) -> dict[str, Any] | N
 
 def sb_list_orders(limit: int = 50) -> list[dict[str, Any]]:
     query = urllib.parse.urlencode([("select", "*"), ("order", "id.desc"), ("limit", str(limit))])
-    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/payment_orders?{query}"
+    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/bot_verif_orders?{query}"
     res = _http_json(url, method="GET", headers=_sb_headers())
     return res if isinstance(res, list) else []
 

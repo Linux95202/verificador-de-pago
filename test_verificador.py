@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+import api_auth
 import config
 import storage
 from app import app
@@ -23,13 +24,17 @@ class TestPrexpeVerificador(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self._db_path = Path(self._tmp.name) / "test_prexpe.db"
+        self._creds_path = Path(self._tmp.name) / "test_creds.dpapi"
         self._patch_storage = patch.object(storage, "DB_PATH", self._db_path)
         self._patch_config = patch.object(config, "DB_PATH", self._db_path)
+        self._patch_creds = patch.object(api_auth, "CREDS_FILE", self._creds_path)
         self._patch_storage.start()
         self._patch_config.start()
+        self._patch_creds.start()
         storage.init_db()
 
     def tearDown(self) -> None:
+        self._patch_creds.stop()
         self._patch_storage.stop()
         self._patch_config.stop()
         self._tmp.cleanup()
