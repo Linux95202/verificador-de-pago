@@ -61,23 +61,13 @@
   </style>
 </head>
 <body>
-  <div id="authGate" class="container" style="max-width:460px; margin-top:60px; display:none;">
+  <div id="authGate" class="container" style="max-width:420px; margin-top:80px; display:none;">
     <div class="card">
-      <h2 id="authTitle">Acceso Seguro al Panel</h2>
-      <div id="authSub" class="sub" style="margin-bottom:14px;">
-        Inicia sesión para administrar tus pagos y credenciales.
-      </div>
       <form id="authForm" onsubmit="submitPanelAuth(event)">
         <div style="display:grid; gap:12px;">
-          <div>
-            <label>Usuario Administrador</label>
-            <input type="text" id="panelUser" placeholder="Ingresa tu usuario" autocomplete="off" required />
-          </div>
-          <div>
-            <label>Contraseña (mín. 8 caracteres)</label>
-            <input type="password" id="panelPass" placeholder="••••••••" minlength="8" required />
-          </div>
-          <button type="submit" id="authBtn">Ingresar al Panel</button>
+          <input type="text" id="panelUser" placeholder="Usuario" autocomplete="off" required />
+          <input type="password" id="panelPass" placeholder="Contraseña" minlength="8" autocomplete="new-password" required />
+          <button type="submit" id="authBtn">Ingresar</button>
         </div>
       </form>
       <div id="authResult" class="result-box"></div>
@@ -588,6 +578,20 @@
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       await checkPanelAuth();
     }
+
+    // Protección visual anti-inspección (F12, Ctrl+Shift+I/J/C, Ctrl+U, clic derecho)
+    document.addEventListener('contextmenu', (e) => e.preventDefault());
+    document.addEventListener('keydown', (e) => {
+      const k = (e.key || '').toUpperCase();
+      if (
+        k === 'F12' ||
+        (e.ctrlKey && e.shiftKey && ['I', 'J', 'C'].includes(k)) ||
+        (e.ctrlKey && k === 'U')
+      ) {
+        e.preventDefault();
+        return false;
+      }
+    });
 
     checkPanelAuth();
   </script>

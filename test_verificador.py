@@ -258,6 +258,25 @@ class TestPrexpeVerificador(unittest.TestCase):
         self.assertEqual(st.status_code, 200)
         self.assertTrue(st.json()["configured"])
 
+    def test_security_headers_and_unauthenticated_blocks(self) -> None:
+        client = TestClient(app)
+        # Rutas privadas deben rechazar acceso sin sesión del panel
+        self.assertEqual(client.get("/api/keys/status").status_code, 401)
+        self.assertEqual(client.post("/api/keys/generate").status_code, 401)
+        self.assertEqual(client.get("/api/integrations/gas").status_code, 401)
+        self.assertEqual(
+            client.post(
+                "/api/auth/change-password",
+                json={"current_password": "admin2027", "new_password": "OtraClave999"},
+            ).status_code,
+            401,
+        )
+        # Headers de seguridad presentes
+        res = client.get("/api/health")
+        self.assertEqual(res.headers.get("x-frame-options"), "DENY")
+        self.assertEqual(res.headers.get("x-content-type-options"), "nosniff")
+        self.assertEqual(res.headers.get("cache-control"), "no-store")
+
 
 if __name__ == "__main__":
     unittest.main()
