@@ -293,8 +293,10 @@ def fetch_prexpe_via_http(
     movements_url: str,
     cookie_header: str,
     bearer_token: str = "",
+    method: str = "GET",
+    request_body: str = "",
 ) -> dict[str, Any]:
-    """Prueba y extrae movimientos de Prexpe vía HTTP directo usando Cookie / Bearer Token."""
+    """Prueba y extrae movimientos de Prexpe vía HTTP directo (GET o POST) usando Cookie / Bearer Token."""
     import re
     from html import unescape
     from browser_session import (
@@ -303,12 +305,17 @@ def fetch_prexpe_via_http(
         parse_date_from_text,
     )
 
+    http_method = method.strip().upper()
+    if http_method not in ("GET", "POST"):
+        http_method = "GET"
+
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         ),
         "Accept": "application/json, text/html, */*",
+        "Origin": "https://app.prexpe.com.pe",
         "Referer": "https://app.prexpe.com.pe/",
     }
     if cookie_header.strip():
@@ -317,7 +324,21 @@ def fetch_prexpe_via_http(
         tok = bearer_token.strip()
         headers["Authorization"] = tok if tok.lower().startswith("bearer ") else f"Bearer {tok}"
 
-    req = urllib.request.Request(movements_url.strip(), headers=headers, method="GET")
+    body_bytes: bytes | None = None
+    if http_method == "POST":
+        raw_body = request_body.strip()
+        if raw_body:
+            body_bytes = raw_body.encode("utf-8")
+            headers["Content-Type"] = (
+                "application/json" if raw_body.startswith(("{", "[")) else "application/x-www-form-urlencoded"
+            )
+        else:
+            body_bytes = b"{}"
+            headers["Content-Type"] = "application/json"
+
+    req = urllib.request.Request(
+        movements_url.strip(), data=body_bytes, headers=headers, method=http_method
+    )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             status_code = resp.status

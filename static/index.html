@@ -194,13 +194,26 @@
       </div>
       <form onsubmit="testPrexpeHttpSession(event)">
         <div style="display:grid; gap:10px;">
-          <div>
-            <label>URL de Movimientos en Prexpe</label>
-            <input type="url" id="httpMovUrl" placeholder="https://app.prexpe.com.pe/..." required />
+          <div class="form-grid" style="grid-template-columns: 120px 1fr;">
+            <div>
+              <label>Método</label>
+              <select id="httpMethod">
+                <option value="POST" selected>POST</option>
+                <option value="GET">GET</option>
+              </select>
+            </div>
+            <div>
+              <label>URL de Movimientos en Prexpe</label>
+              <input type="url" id="httpMovUrl" placeholder="https://app.prexpe.com.pe/..." required />
+            </div>
           </div>
           <div>
             <label>Cookie de Sesión (desde Brave DevTools &rarr; Network &rarr; Cookie)</label>
             <input type="password" id="httpCookie" placeholder="Pega tu header Cookie" />
+          </div>
+          <div>
+            <label>Payload / Body (opcional, desde pestaña Payload en DevTools)</label>
+            <input type="text" id="httpBody" placeholder='Ej. {} o parámetros si usa POST' />
           </div>
           <div>
             <label>Bearer Token (opcional)</label>
@@ -551,6 +564,8 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             movements_url: document.getElementById('httpMovUrl').value,
+            method: document.getElementById('httpMethod').value,
+            request_body: document.getElementById('httpBody').value,
             cookie: document.getElementById('httpCookie').value,
             bearer_token: document.getElementById('httpBearer').value
           })

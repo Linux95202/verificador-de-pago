@@ -213,6 +213,8 @@ class GasConfigRequest(BaseModel):
 
 class PrexpeHttpSessionRequest(BaseModel):
     movements_url: str = Field(..., min_length=10, description="URL de movimientos de Prexpe")
+    method: str = Field(default="POST", description="Método HTTP: GET o POST")
+    request_body: str = Field(default="", description="Payload JSON o form opcional para POST")
     cookie: str = Field(default="", description="Header Cookie de la sesión iniciada")
     bearer_token: str = Field(default="", description="Bearer Token opcional")
 
@@ -546,9 +548,17 @@ async def api_prexpe_http_save_and_test(payload: PrexpeHttpSessionRequest) -> di
             status_code=400,
             detail="La URL debe comenzar con https://app.prexpe.com.pe/",
         )
-    res = fetch_prexpe_via_http(url, payload.cookie, payload.bearer_token)
+    res = fetch_prexpe_via_http(
+        url,
+        payload.cookie,
+        payload.bearer_token,
+        method=payload.method,
+        request_body=payload.request_body,
+    )
     if res["ok"]:
         set_setting("prexpe_movements_url", url)
+        set_setting("prexpe_http_method", payload.method.strip().upper())
+        set_setting("prexpe_http_body", payload.request_body.strip())
         set_setting("prexpe_cookie", payload.cookie.strip())
         set_setting("prexpe_bearer_token", payload.bearer_token.strip())
         if res["items"]:
@@ -560,11 +570,13 @@ async def api_prexpe_http_save_and_test(payload: PrexpeHttpSessionRequest) -> di
 async def api_prexpe_http_sync() -> dict[str, Any]:
     """Sincroniza movimientos usando la Cookie/Token guardada (funciona también en Vercel)."""
     url = get_setting("prexpe_movements_url")
+    method = get_setting("prexpe_http_method") or "POST"
+    body = get_setting("prexpe_http_body")
     cookie = get_setting("prexpe_cookie")
     bearer = get_setting("prexpe_bearer_token")
     if not url or (not cookie and not bearer):
         raise HTTPException(status_code=400, detail="Configura primero la Cookie o Token de Prexpe.")
-    res = fetch_prexpe_via_http(url, cookie, bearer)
+    res = fetch_prexpe_via_http(url, cookie, bearer, method=method, request_body=body)
     if res["ok"] and res["items"]:
         res["stats"] = upsert_transactions(res["items"])
     return res
