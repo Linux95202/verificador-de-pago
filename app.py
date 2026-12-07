@@ -124,6 +124,7 @@ class CreateOrderRequest(BaseModel):
 
 
 @app.get("/")
+@app.get("/api/index")
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
