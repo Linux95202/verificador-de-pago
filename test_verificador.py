@@ -239,6 +239,25 @@ class TestPrexpeVerificador(unittest.TestCase):
         self.assertEqual(ok_login.status_code, 200)
         self.assertTrue(ok_login.json()["ok"])
 
+    def test_gas_integration_from_panel(self) -> None:
+        client = TestClient(app)
+        client.post("/api/auth/login", json={"username": "admin", "password": "admin2027"})
+
+        with patch("app.test_gas_connection", return_value={"ok": True, "inserted": 0}):
+            save_res = client.post(
+                "/api/integrations/gas",
+                json={
+                    "url": "https://script.google.com/macros/s/TEST123/exec",
+                    "token": "tok_secreto",
+                },
+            )
+            self.assertEqual(save_res.status_code, 200)
+            self.assertTrue(save_res.json()["ok"])
+
+        st = client.get("/api/integrations/gas")
+        self.assertEqual(st.status_code, 200)
+        self.assertTrue(st.json()["configured"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,8 +18,35 @@ def is_supabase_enabled() -> bool:
     return bool(SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY)
 
 
+def get_gas_config() -> tuple[str, str]:
+    """Obtiene URL y token de Google Apps Script desde ajustes en BD o variables de entorno."""
+    url = GOOGLE_APPS_SCRIPT_URL
+    token = GOOGLE_APPS_SCRIPT_TOKEN
+    try:
+        if is_supabase_enabled():
+            db_url = sb_get_setting("google_apps_script_url")
+            db_tok = sb_get_setting("google_apps_script_token")
+            if db_url:
+                url = db_url
+            if db_tok:
+                token = db_tok
+        else:
+            from storage import get_local_setting
+
+            db_url = get_local_setting("google_apps_script_url")
+            db_tok = get_local_setting("google_apps_script_token")
+            if db_url:
+                url = db_url
+            if db_tok:
+                token = db_tok
+    except Exception:
+        pass
+    return url.strip(), token.strip()
+
+
 def is_gas_enabled() -> bool:
-    return bool(GOOGLE_APPS_SCRIPT_URL)
+    url, _ = get_gas_config()
+    return bool(url)
 
 
 def _http_json(
@@ -234,24 +261,51 @@ def sb_upsert_panel_user(username: str, password_hash: str) -> None:
     )
 
 
+def sb_get_setting(key: str) -> str:
+    query = urllib.parse.urlencode([("select", "value"), ("key", f"eq.{key}"), ("limit", "1")])
+    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/bot_verif_settings?{query}"
+    res = _http_json(url, method="GET", headers=_sb_headers())
+    if isinstance(res, list) and res:
+        return str(res[0].get("value") or "")
+    return ""
+
+
+def sb_set_setting(key: str, value: str) -> None:
+    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/bot_verif_settings?on_conflict=key"
+    _http_json(
+        url,
+        method="POST",
+        headers=_sb_headers("resolution=merge-duplicates,return=minimal"),
+        payload={"key": key, "value": value},
+    )
+
+
 def push_to_google_apps_script(items: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Envía transacciones extraídas al Web App de Google Apps Script."""
-    if not is_gas_enabled() or not items:
+    url, token = get_gas_config()
+    if not url or not items:
         return None
     payload = {
         "action": "upsert_transactions",
-        "token": GOOGLE_APPS_SCRIPT_TOKEN,
+        "token": token,
         "items": items,
     }
-    return _http_json(GOOGLE_APPS_SCRIPT_URL, method="POST", payload=payload, timeout=20)
+    return _http_json(url, method="POST", payload=payload, timeout=20)
 
 
 def notify_gas_event(action: str, data: dict[str, Any]) -> dict[str, Any] | None:
     """Envía eventos de pedidos (create_order / order_status) a Google Apps Script."""
-    if not is_gas_enabled():
+    url, token = get_gas_config()
+    if not url:
         return None
-    payload = {"action": action, "token": GOOGLE_APPS_SCRIPT_TOKEN, **data}
-    return _http_json(GOOGLE_APPS_SCRIPT_URL, method="POST", payload=payload, timeout=20)
+    payload = {"action": action, "token": token, **data}
+    return _http_json(url, method="POST", payload=payload, timeout=20)
+
+
+def test_gas_connection(url: str, token: str) -> dict[str, Any]:
+    """Prueba la conexión contra el Web App de Google Apps Script."""
+    payload = {"action": "upsert_transactions", "token": token, "items": []}
+    return _http_json(url, method="POST", payload=payload, timeout=15) or {"ok": True}
 
 
 def send_webhook_notification(callback_url: str, payload: dict[str, Any]) -> bool:

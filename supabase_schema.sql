@@ -52,7 +52,14 @@ CREATE TABLE IF NOT EXISTS public.bot_verif_panel_users (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS public.bot_verif_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 ALTER TABLE public.bot_verif_transactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bot_verif_verifications ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bot_verif_orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bot_verif_panel_users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bot_verif_settings ENABLE ROW LEVEL SECURITY;

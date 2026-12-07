@@ -268,16 +268,44 @@
       </div>
       <div id="apiKeysResult" class="result-box" style="word-break:break-all;"></div>
     </div>
+
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+        <div>
+          <h2 style="margin:0;">Google Apps Script &amp; Google Sheets</h2>
+          <div class="sub">Conecta tu hoja de Google para guardar todos los pagos y pedidos de tus webs en automático.</div>
+        </div>
+        <span id="gasBadge" class="badge NEEDS_LOGIN">Sin configurar</span>
+      </div>
+      <form onsubmit="saveGasConfig(event)">
+        <div class="form-grid" style="grid-template-columns: 2fr 1fr auto; align-items:end;">
+          <div>
+            <label>URL de Aplicación Web (/exec)</label>
+            <input type="url" id="gasUrl" placeholder="https://script.google.com/macros/s/.../exec" required />
+          </div>
+          <div>
+            <label>Token Secreto (SECRET_TOKEN)</label>
+            <input type="password" id="gasToken" placeholder="Tu token de Code.gs" />
+          </div>
+          <div class="actions">
+            <button type="submit" id="btnGasSave">Conectar y Probar</button>
+            <button type="button" class="secondary" onclick="syncAllToGas()">Sincronizar Todo</button>
+          </div>
+        </div>
+      </form>
+      <div id="gasResult" class="result-box"></div>
+    </div>
   </div>
 
   <script>
     async function refreshAll() {
-      const [hRes, txRes, vRes, oRes, kRes] = await Promise.all([
+      const [hRes, txRes, vRes, oRes, kRes, gRes] = await Promise.all([
         fetch('/api/health'),
         fetch('/api/transactions?limit=50'),
         fetch('/api/verifications?limit=15'),
         fetch('/api/orders?limit=20'),
-        fetch('/api/keys/status')
+        fetch('/api/keys/status'),
+        fetch('/api/integrations/gas')
       ]);
       const health = await hRes.json();
       const s = health.session;
@@ -324,6 +352,48 @@
       const kBadge = document.getElementById('apiKeyBadge');
       kBadge.className = 'badge ' + (kData.configured ? 'ACTIVE' : 'NEEDS_LOGIN');
       kBadge.textContent = kData.configured ? `Activa (${kData.api_key_masked})` : 'Sin generar';
+
+      const gData = await gRes.json();
+      const gBadge = document.getElementById('gasBadge');
+      gBadge.className = 'badge ' + (gData.configured ? 'ACTIVE' : 'NEEDS_LOGIN');
+      gBadge.textContent = gData.configured ? 'Conectado a Google Sheets' : 'Sin configurar';
+    }
+
+    async function saveGasConfig(e) {
+      e.preventDefault();
+      const btn = document.getElementById('btnGasSave');
+      const box = document.getElementById('gasResult');
+      btn.disabled = true;
+      btn.textContent = 'Probando...';
+      try {
+        const res = await fetch('/api/integrations/gas', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: document.getElementById('gasUrl').value,
+            token: document.getElementById('gasToken').value
+          })
+        });
+        const data = await res.json();
+        box.className = 'result-box ' + (res.ok ? 'ok' : 'fail');
+        box.style.display = 'block';
+        box.textContent = res.ok ? data.message : (data.detail || 'Error al conectar.');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Conectar y Probar';
+        await refreshAll();
+      }
+    }
+
+    async function syncAllToGas() {
+      const box = document.getElementById('gasResult');
+      const res = await fetch('/api/integrations/gas/sync', { method: 'POST' });
+      const data = await res.json();
+      box.className = 'result-box ' + (res.ok ? 'ok' : 'fail');
+      box.style.display = 'block';
+      box.textContent = res.ok
+        ? `Sincronizado a Google Sheets: ${data.transactions_sent} transacciones y ${data.orders_synced} pedidos.`
+        : (data.detail || 'No se pudo sincronizar.');
     }
 
     async function generateApiKeys() {

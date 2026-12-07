@@ -19,7 +19,14 @@ from api_auth import (
     verify_binance_auth,
 )
 from browser_session import PrexpeSessionManager
-from cloud_sync import is_gas_enabled, is_supabase_enabled
+from cloud_sync import (
+    get_gas_config,
+    is_gas_enabled,
+    is_supabase_enabled,
+    notify_gas_event,
+    push_to_google_apps_script,
+    test_gas_connection,
+)
 from config import API_SECRET_KEY, BASE_DIR, DATA_DIR, DEFAULT_AMOUNT_TOLERANCE, HOST, IS_VERCEL, PORT
 from panel_auth import (
     COOKIE_NAME,
@@ -41,6 +48,7 @@ from storage import (
     list_orders,
     list_transactions,
     list_verifications,
+    set_setting,
     upsert_panel_user,
 )
 from verifier import confirm_payment_order, create_payment_order, verify_payment
@@ -179,6 +187,11 @@ class PanelAuthRequest(BaseModel):
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(..., min_length=1)
     new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class GasConfigRequest(BaseModel):
+    url: str = Field(..., min_length=10, description="URL /exec de Google Apps Script")
+    token: str = Field(default="", description="Token secreto configurado en Code.gs")
 
 
 @app.get("/")
@@ -421,6 +434,63 @@ async def api_keys_generate() -> dict[str, Any]:
 async def api_keys_revoke() -> dict[str, Any]:
     removed = revoke_api_credentials()
     return {"ok": True, "revoked": removed}
+
+
+@app.get("/api/integrations/gas", dependencies=[Depends(require_panel_session)])
+async def api_gas_status() -> dict[str, Any]:
+    url, token = get_gas_config()
+    masked = f"{url[:38]}...{url[-12:]}" if len(url) > 55 else url
+    return {"configured": bool(url), "url_masked": masked, "has_token": bool(token)}
+
+
+@app.post("/api/integrations/gas", dependencies=[Depends(require_panel_session)])
+async def api_gas_save(payload: GasConfigRequest) -> dict[str, Any]:
+    """Guarda la URL/token de Google Apps Script y prueba la conexión."""
+    url = payload.url.strip()
+    token = payload.token.strip()
+    if not url.startswith("https://script.google.com/"):
+        raise HTTPException(
+            status_code=400,
+            detail="La URL debe comenzar con https://script.google.com/",
+        )
+    try:
+        resp = test_gas_connection(url, token)
+        if isinstance(resp, dict) and resp.get("ok") is False:
+            raise HTTPException(
+                status_code=400,
+                detail=resp.get("error") or "Google Apps Script rechazó el token.",
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"No se pudo conectar: {exc}") from exc
+
+    set_setting("google_apps_script_url", url)
+    set_setting("google_apps_script_token", token)
+    return {"ok": True, "message": "Google Apps Script conectado y verificado."}
+
+
+@app.post("/api/integrations/gas/sync", dependencies=[Depends(require_panel_session)])
+async def api_gas_sync_all() -> dict[str, Any]:
+    """Sincroniza todas las transacciones y pedidos existentes hacia Google Sheets."""
+    if not is_gas_enabled():
+        raise HTTPException(status_code=400, detail="Configura primero Google Apps Script.")
+    txs = list_transactions(limit=500)
+    tx_res = push_to_google_apps_script(txs) if txs else {"inserted": 0, "existing": 0}
+    orders = list_orders(limit=200)
+    synced_orders = 0
+    for order in orders:
+        try:
+            notify_gas_event("create_order", {"order": order})
+            synced_orders += 1
+        except Exception:
+            pass
+    return {
+        "ok": True,
+        "transactions_sent": len(txs),
+        "transactions_result": tx_res,
+        "orders_synced": synced_orders,
+    }
 
 
 if __name__ == "__main__":

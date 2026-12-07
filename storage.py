@@ -15,12 +15,14 @@ from cloud_sync import (
     sb_find_matching_transaction,
     sb_get_order,
     sb_get_panel_user,
+    sb_get_setting,
     sb_has_any_panel_user,
     sb_list_orders,
     sb_list_transactions,
     sb_list_verifications,
     sb_log_verification,
     sb_mark_transaction_verified,
+    sb_set_setting,
     sb_update_order,
     sb_upsert_panel_user,
     sb_upsert_transactions,
@@ -113,6 +115,12 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 username TEXT NOT NULL UNIQUE,
                 password_hash TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL
             );
             """
@@ -478,4 +486,37 @@ def upsert_panel_user(username: str, password_hash: str) -> None:
                 updated_at = excluded.updated_at
             """,
             (username, password_hash, now),
+        )
+
+
+def get_local_setting(key: str) -> str:
+    if not DB_PATH.exists():
+        return ""
+    with get_connection() as conn:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+    return str(row["value"]) if row else ""
+
+
+def get_setting(key: str) -> str:
+    if is_supabase_enabled():
+        return sb_get_setting(key)
+    return get_local_setting(key)
+
+
+def set_setting(key: str, value: str) -> None:
+    if is_supabase_enabled():
+        sb_set_setting(key, value)
+        return
+
+    now = _utc_now_iso()
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                updated_at = excluded.updated_at
+            """,
+            (key, value, now),
         )
