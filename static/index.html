@@ -442,13 +442,11 @@
       return String(str || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
     }
 
-    let needsSetup = false;
     let pollTimer = null;
 
     async function checkPanelAuth() {
       const res = await fetch('/api/auth/status');
       const data = await res.json();
-      needsSetup = !!data.needs_setup;
       if (data.authenticated) {
         document.getElementById('authGate').style.display = 'none';
         document.getElementById('appContainer').style.display = 'grid';
@@ -457,15 +455,6 @@
       } else {
         document.getElementById('appContainer').style.display = 'none';
         document.getElementById('authGate').style.display = 'grid';
-        document.getElementById('authTitle').textContent = needsSetup
-          ? 'Configurar Contraseña de Administrador'
-          : 'Acceso Seguro al Panel';
-        document.getElementById('authSub').textContent = needsSetup
-          ? 'Primera vez: crea tu contraseña segura (se cifra con PBKDF2-SHA256).'
-          : 'Inicia sesión para administrar tus pagos y credenciales.';
-        document.getElementById('authBtn').textContent = needsSetup
-          ? 'Crear Administrador e Ingresar'
-          : 'Ingresar al Panel';
       }
     }
 
@@ -474,8 +463,7 @@
       const box = document.getElementById('authResult');
       box.className = 'result-box';
       box.style.display = 'none';
-      const endpoint = needsSetup ? '/api/auth/setup' : '/api/auth/login';
-      const res = await fetch(endpoint, {
+      const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

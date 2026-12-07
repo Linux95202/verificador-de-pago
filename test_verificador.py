@@ -199,25 +199,27 @@ class TestPrexpeVerificador(unittest.TestCase):
             self.assertEqual(ok_res.status_code, 200)
             self.assertTrue(ok_res.json()["ok"])
 
-    def test_panel_auth_setup_login_and_change_password(self) -> None:
+    def test_panel_auth_login_and_change_password(self) -> None:
         client = TestClient(app)
 
-        # Estado inicial requiere setup
-        st = client.get("/api/auth/status")
-        self.assertEqual(st.status_code, 200)
-        self.assertTrue(st.json()["needs_setup"])
-
-        # Setup inicial
+        # No existe endpoint público de creación de usuarios
         setup = client.post(
             "/api/auth/setup",
-            json={"username": "admin", "password": "ClaveInicial123"},
+            json={"username": "otro", "password": "ClaveInicial123"},
         )
-        self.assertEqual(setup.status_code, 200)
+        self.assertEqual(setup.status_code, 404)
+
+        # Login con el único usuario admin inicial
+        ok_init = client.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": "admin2027"},
+        )
+        self.assertEqual(ok_init.status_code, 200)
 
         # Cambiar contraseña desde el panel autenticado
         chg = client.post(
             "/api/auth/change-password",
-            json={"current_password": "ClaveInicial123", "new_password": "NuevaClaveSegura456"},
+            json={"current_password": "admin2027", "new_password": "NuevaClaveSegura456"},
         )
         self.assertEqual(chg.status_code, 200)
         self.assertTrue(chg.json()["ok"])
@@ -226,7 +228,7 @@ class TestPrexpeVerificador(unittest.TestCase):
         client.post("/api/auth/logout")
         bad_login = client.post(
             "/api/auth/login",
-            json={"username": "admin", "password": "ClaveInicial123"},
+            json={"username": "admin", "password": "admin2027"},
         )
         self.assertEqual(bad_login.status_code, 401)
 

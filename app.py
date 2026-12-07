@@ -1,6 +1,7 @@
 """API FastAPI y servidor del panel web para verificación de pagos Prexpe."""
 
 import json
+import os
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -47,9 +48,17 @@ from verifier import confirm_payment_order, create_payment_order, verify_payment
 session_manager = PrexpeSessionManager()
 
 
+def _ensure_single_admin() -> None:
+    """Asegura que exista únicamente el usuario admin inicial (sin registro público)."""
+    if not has_any_panel_user():
+        initial_pw = os.getenv("PANEL_ADMIN_PASSWORD", "admin2027")
+        upsert_panel_user("admin", hash_password(initial_pw))
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    _ensure_single_admin()
     yield
     if not IS_VERCEL:
         await session_manager.shutdown_browser_only()
@@ -196,29 +205,17 @@ def _set_session_cookie(response: JSONResponse, username: str) -> None:
 
 @app.get("/api/auth/status")
 async def auth_status(request: Request) -> dict[str, Any]:
+    _ensure_single_admin()
     username = verify_session_token(request.cookies.get(COOKIE_NAME))
     return {
         "authenticated": bool(username),
         "username": username,
-        "needs_setup": not has_any_panel_user(),
     }
-
-
-@app.post("/api/auth/setup")
-async def auth_setup(payload: PanelAuthRequest) -> JSONResponse:
-    """Configura el primer usuario administrador (solo funciona si aún no existe ninguno)."""
-    if has_any_panel_user():
-        raise HTTPException(status_code=400, detail="El administrador ya fue configurado.")
-    pw_hash = hash_password(payload.password)
-    uname = payload.username.strip().lower()
-    upsert_panel_user(uname, pw_hash)
-    res = JSONResponse({"ok": True, "username": uname, "message": "Administrador creado."})
-    _set_session_cookie(res, uname)
-    return res
 
 
 @app.post("/api/auth/login")
 async def auth_login(request: Request, payload: PanelAuthRequest) -> JSONResponse:
+    _ensure_single_admin()
     ip = request.client.host if request.client else "unknown"
     if not check_rate_limit(ip):
         raise HTTPException(
