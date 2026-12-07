@@ -223,7 +223,7 @@ class PrexpeSessionManager:
             return self.get_state()
 
     async def login_with_credentials(self, document: str, password: str) -> dict[str, Any]:
-        """Inicia sesión en Prexpe desde el panel usando el navegador persistente."""
+        """Inicia sesión en Prexpe desde el panel, activa keep-alive 24/7 y sincroniza al instante."""
         async with self._lock:
             try:
                 await self._ensure_browser_open(headless=False)
@@ -233,35 +233,43 @@ class PrexpeSessionManager:
                     await asyncio.sleep(1.5)
 
                 await self._refresh_login_state()
-                if self.status == "ACTIVE":
-                    return {"ok": True, "message": "La sesión ya está activa.", "state": self.get_state()}
+                if self.status != "ACTIVE":
+                    user_input = self._page.locator('input[name="user"]').first
+                    pass_input = self._page.locator('input[name="pass"]').first
+                    submit_btn = self._page.locator('button[type="submit"]').first
 
-                user_input = self._page.locator('input[name="user"]').first
-                pass_input = self._page.locator('input[name="pass"]').first
-                submit_btn = self._page.locator('button[type="submit"]').first
+                    await user_input.fill(document.strip())
+                    await pass_input.fill(password)
+                    await submit_btn.click()
+                    await asyncio.sleep(4)
+                    await self._refresh_login_state()
 
-                await user_input.fill(document.strip())
-                await pass_input.fill(password)
-                await submit_btn.click()
-                await asyncio.sleep(4)
-                await self._refresh_login_state()
+                if self._keep_alive_task is None or self._keep_alive_task.done():
+                    self._keep_alive_task = asyncio.create_task(self._background_loop())
 
                 if self.status == "ACTIVE":
                     self.last_error = None
-                    return {"ok": True, "message": "Sesión iniciada correctamente en Prexpe.", "state": self.get_state()}
-
-                # Leer posible mensaje de error o desafío en la página
-                body_text = await self._page.locator("body").inner_text()
-                snippet = " ".join(body_text.split())[:220]
-                return {
-                    "ok": False,
-                    "message": "Prexpe aún solicita validación (verifica tus datos o si requiere reCAPTCHA/código).",
-                    "page_hint": snippet,
-                    "state": self.get_state(),
-                }
+                    # Sincronizar inmediatamente fuera del lock
+                else:
+                    body_text = await self._page.locator("body").inner_text()
+                    snippet = " ".join(body_text.split())[:220]
+                    return {
+                        "ok": False,
+                        "message": "Prexpe aún solicita validación (verifica tus datos o si requiere reCAPTCHA/código).",
+                        "page_hint": snippet,
+                        "state": self.get_state(),
+                    }
             except Exception as exc:
                 self.last_error = f"Error al iniciar sesión: {exc}"
                 return {"ok": False, "message": self.last_error, "state": self.get_state()}
+
+        sync_res = await self.sync_transactions()
+        return {
+            "ok": True,
+            "message": "Sesión iniciada y sincronización automática 24/7 activada.",
+            "sync": sync_res,
+            "state": self.get_state(),
+        }
 
     async def get_screenshot_bytes(self) -> bytes | None:
         """Captura la vista actual de la página de Prexpe para mostrarla en el panel."""
