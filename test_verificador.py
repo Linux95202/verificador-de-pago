@@ -8,6 +8,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 import api_auth
+import cloud_sync
 import config
 import storage
 from app import app
@@ -28,12 +29,18 @@ class TestPrexpeVerificador(unittest.TestCase):
         self._patch_storage = patch.object(storage, "DB_PATH", self._db_path)
         self._patch_config = patch.object(config, "DB_PATH", self._db_path)
         self._patch_creds = patch.object(api_auth, "CREDS_FILE", self._creds_path)
+        self._patch_sb = patch.object(cloud_sync, "SUPABASE_URL", "")
+        self._patch_gas = patch.object(cloud_sync, "GOOGLE_APPS_SCRIPT_URL", "")
         self._patch_storage.start()
         self._patch_config.start()
         self._patch_creds.start()
+        self._patch_sb.start()
+        self._patch_gas.start()
         storage.init_db()
 
     def tearDown(self) -> None:
+        self._patch_gas.stop()
+        self._patch_sb.stop()
         self._patch_creds.stop()
         self._patch_storage.stop()
         self._patch_config.stop()
@@ -276,6 +283,40 @@ class TestPrexpeVerificador(unittest.TestCase):
         self.assertEqual(res.headers.get("x-frame-options"), "DENY")
         self.assertEqual(res.headers.get("x-content-type-options"), "nosniff")
         self.assertEqual(res.headers.get("cache-control"), "no-store")
+
+    def test_prexpe_http_session_parser(self) -> None:
+        client = TestClient(app)
+        client.post("/api/auth/login", json={"username": "admin", "password": "admin2027"})
+
+        fake_result = {
+            "ok": True,
+            "status_code": 200,
+            "final_url": "https://app.prexpe.com.pe/movimientos",
+            "items": [
+                {
+                    "tx_date": "2026-12-07",
+                    "tx_datetime_raw": "07/12/2026",
+                    "description": "Transferencia Yape",
+                    "amount": 120.00,
+                    "currency": "PEN",
+                    "direction": "IN",
+                    "raw_text": "07/12/2026 Transferencia Yape S/ 120.00",
+                    "source": "http_cookie",
+                }
+            ],
+            "message": "Conexión HTTP exitosa (200). Movimientos detectados: 1.",
+        }
+        with patch("app.fetch_prexpe_via_http", return_value=fake_result):
+            res = client.post(
+                "/api/integrations/prexpe-http",
+                json={
+                    "movements_url": "https://app.prexpe.com.pe/movimientos",
+                    "cookie": "session=abc123",
+                },
+            )
+            self.assertEqual(res.status_code, 200)
+            self.assertTrue(res.json()["ok"])
+            self.assertEqual(res.json()["stats"]["inserted"], 1)
 
 
 if __name__ == "__main__":

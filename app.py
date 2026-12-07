@@ -21,6 +21,7 @@ from api_auth import (
 )
 from browser_session import PrexpeSessionManager
 from cloud_sync import (
+    fetch_prexpe_via_http,
     get_gas_config,
     is_gas_enabled,
     is_supabase_enabled,
@@ -45,6 +46,7 @@ from security import save_encrypted_note
 from storage import (
     get_order,
     get_panel_user,
+    get_setting,
     has_any_panel_user,
     init_db,
     list_orders,
@@ -52,6 +54,7 @@ from storage import (
     list_verifications,
     set_setting,
     upsert_panel_user,
+    upsert_transactions,
 )
 from verifier import confirm_payment_order, create_payment_order, verify_payment
 
@@ -206,6 +209,12 @@ class ChangePasswordRequest(BaseModel):
 class GasConfigRequest(BaseModel):
     url: str = Field(..., min_length=10, description="URL /exec de Google Apps Script")
     token: str = Field(default="", description="Token secreto configurado en Code.gs")
+
+
+class PrexpeHttpSessionRequest(BaseModel):
+    movements_url: str = Field(..., min_length=10, description="URL de movimientos de Prexpe")
+    cookie: str = Field(default="", description="Header Cookie de la sesión iniciada")
+    bearer_token: str = Field(default="", description="Bearer Token opcional")
 
 
 @app.get("/")
@@ -526,6 +535,39 @@ async def api_gas_sync_all() -> dict[str, Any]:
         "transactions_result": tx_res,
         "orders_synced": synced_orders,
     }
+
+
+@app.post("/api/integrations/prexpe-http", dependencies=[Depends(require_panel_session)])
+async def api_prexpe_http_save_and_test(payload: PrexpeHttpSessionRequest) -> dict[str, Any]:
+    """Guarda Cookie/Token de Prexpe en Supabase/SQLite y prueba extraer movimientos vía HTTP."""
+    url = payload.movements_url.strip()
+    if not url.startswith("https://app.prexpe.com.pe/"):
+        raise HTTPException(
+            status_code=400,
+            detail="La URL debe comenzar con https://app.prexpe.com.pe/",
+        )
+    res = fetch_prexpe_via_http(url, payload.cookie, payload.bearer_token)
+    if res["ok"]:
+        set_setting("prexpe_movements_url", url)
+        set_setting("prexpe_cookie", payload.cookie.strip())
+        set_setting("prexpe_bearer_token", payload.bearer_token.strip())
+        if res["items"]:
+            res["stats"] = upsert_transactions(res["items"])
+    return res
+
+
+@app.post("/api/integrations/prexpe-http/sync", dependencies=[Depends(require_panel_session)])
+async def api_prexpe_http_sync() -> dict[str, Any]:
+    """Sincroniza movimientos usando la Cookie/Token guardada (funciona también en Vercel)."""
+    url = get_setting("prexpe_movements_url")
+    cookie = get_setting("prexpe_cookie")
+    bearer = get_setting("prexpe_bearer_token")
+    if not url or (not cookie and not bearer):
+        raise HTTPException(status_code=400, detail="Configura primero la Cookie o Token de Prexpe.")
+    res = fetch_prexpe_via_http(url, cookie, bearer)
+    if res["ok"] and res["items"]:
+        res["stats"] = upsert_transactions(res["items"])
+    return res
 
 
 if __name__ == "__main__":

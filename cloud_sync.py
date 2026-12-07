@@ -289,6 +289,110 @@ def sb_keepalive_ping() -> bool:
     return True
 
 
+def fetch_prexpe_via_http(
+    movements_url: str,
+    cookie_header: str,
+    bearer_token: str = "",
+) -> dict[str, Any]:
+    """Prueba y extrae movimientos de Prexpe vía HTTP directo usando Cookie / Bearer Token."""
+    import re
+    from html import unescape
+    from browser_session import (
+        _extract_from_json_payload,
+        parse_amount_and_direction,
+        parse_date_from_text,
+    )
+
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept": "application/json, text/html, */*",
+        "Referer": "https://app.prexpe.com.pe/",
+    }
+    if cookie_header.strip():
+        headers["Cookie"] = cookie_header.strip()
+    if bearer_token.strip():
+        tok = bearer_token.strip()
+        headers["Authorization"] = tok if tok.lower().startswith("bearer ") else f"Bearer {tok}"
+
+    req = urllib.request.Request(movements_url.strip(), headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            status_code = resp.status
+            final_url = resp.geturl()
+            ctype = resp.headers.get("Content-Type", "")
+            raw = resp.read().decode("utf-8", errors="ignore")
+    except urllib.error.HTTPError as exc:
+        return {
+            "ok": False,
+            "status_code": exc.code,
+            "final_url": movements_url,
+            "items": [],
+            "message": f"Prexpe devolvió HTTP {exc.code} (posible bloqueo WAF/sesión expirada).",
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "status_code": 0,
+            "final_url": movements_url,
+            "items": [],
+            "message": f"Error de conexión hacia Prexpe: {exc}",
+        }
+
+    items: list[dict[str, Any]] = []
+    if "application/json" in ctype.lower() or raw.lstrip().startswith(("{", "[")):
+        try:
+            items = _extract_from_json_payload(json.loads(raw))
+        except Exception:
+            items = []
+
+    if not items:
+        # Extraer filas de tabla HTML <tr>...</tr>
+        rows = re.findall(r"<tr[^>]*>(.*?)</tr>", raw, flags=re.IGNORECASE | re.DOTALL)
+        for row_html in rows:
+            clean_text = re.sub(r"<[^>]+>", " ", row_html)
+            clean_text = re.sub(r"\s+", " ", unescape(clean_text)).strip()
+            if len(clean_text) < 6:
+                continue
+            amt_info = parse_amount_and_direction(clean_text)
+            if not amt_info:
+                continue
+            amount, currency, direction = amt_info
+            tx_date, raw_date = parse_date_from_text(clean_text)
+            items.append(
+                {
+                    "tx_date": tx_date,
+                    "tx_datetime_raw": raw_date,
+                    "description": clean_text[:180],
+                    "amount": amount,
+                    "currency": currency,
+                    "direction": direction,
+                    "raw_text": clean_text[:400],
+                    "source": "http_cookie",
+                }
+            )
+
+    is_login = 'name="user"' in raw or 'name="pass"' in raw or "/ingreso" in final_url.lower()
+    if is_login and not items:
+        return {
+            "ok": False,
+            "status_code": status_code,
+            "final_url": final_url,
+            "items": [],
+            "message": "Prexpe redirigió al login (la cookie/token no fue aceptada desde esta IP o expiró).",
+        }
+
+    return {
+        "ok": True,
+        "status_code": status_code,
+        "final_url": final_url,
+        "items": items,
+        "message": f"Conexión HTTP exitosa ({status_code}). Movimientos detectados: {len(items)}.",
+    }
+
+
 def push_to_google_apps_script(items: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Envía transacciones extraídas al Web App de Google Apps Script."""
     url, token = get_gas_config()
