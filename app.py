@@ -50,15 +50,22 @@ session_manager = PrexpeSessionManager()
 
 def _ensure_single_admin() -> None:
     """Asegura que exista únicamente el usuario admin inicial (sin registro público)."""
-    if not has_any_panel_user():
-        initial_pw = os.getenv("PANEL_ADMIN_PASSWORD", "admin2027")
-        upsert_panel_user("admin", hash_password(initial_pw))
+    try:
+        if not has_any_panel_user():
+            initial_pw = os.getenv("PANEL_ADMIN_PASSWORD", "admin2027")
+            upsert_panel_user("admin", hash_password(initial_pw))
+    except Exception:
+        # Evita tumbar el arranque serverless si Supabase aún no tiene la tabla o falla la red
+        pass
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    init_db()
-    _ensure_single_admin()
+    try:
+        init_db()
+        _ensure_single_admin()
+    except Exception:
+        pass
     yield
     if not IS_VERCEL:
         await session_manager.shutdown_browser_only()

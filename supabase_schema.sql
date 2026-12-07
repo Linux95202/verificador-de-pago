@@ -51,3 +51,8 @@ CREATE TABLE IF NOT EXISTS public.bot_verif_panel_users (
     password_hash TEXT NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.bot_verif_transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bot_verif_verifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bot_verif_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bot_verif_panel_users ENABLE ROW LEVEL SECURITY;
