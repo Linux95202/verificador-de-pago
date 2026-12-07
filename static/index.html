@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Verificador de Pagos Prexpe</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --card: #131a30;
+      --border: #232d4b;
+      --text: #e8eefc;
+      --muted: #93a3c8;
+      --accent: #6c5ce7;
+      --accent-hover: #7f70ff;
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 24px; }
+    .container { max-width: 1180px; margin: 0 auto; display: grid; gap: 20px; }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
+    h1 { margin: 0; font-size: 1.5rem; }
+    .sub { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+    .badge { padding: 6px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+    .badge.ACTIVE { background: rgba(16,185,129,.15); color: var(--ok); border: 1px solid rgba(16,185,129,.4); }
+    .badge.NEEDS_LOGIN { background: rgba(245,158,11,.15); color: var(--warn); border: 1px solid rgba(245,158,11,.4); }
+    .badge.DISCONNECTED { background: rgba(239,68,68,.15); color: var(--err); border: 1px solid rgba(239,68,68,.4); }
+    .grid { display: grid; grid-template-columns: 1fr 1.2fr; gap: 20px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
+    .card h2 { margin: 0 0 12px; font-size: 1.05rem; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+    button {
+      background: var(--accent); color: #fff; border: none; border-radius: 9px;
+      padding: 10px 16px; font-weight: 600; cursor: pointer; transition: .15s;
+    }
+    button:hover { background: var(--accent-hover); }
+    button.secondary { background: #1e2847; border: 1px solid var(--border); }
+    button.secondary:hover { background: #28355c; }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 4px; }
+    input, select {
+      width: 100%; background: #0d1326; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 9px 10px; font-size: 0.92rem;
+    }
+    .result-box {
+      margin-top: 14px; padding: 12px; border-radius: 10px; font-size: 0.9rem; display: none;
+    }
+    .result-box.ok { display: block; background: rgba(16,185,129,.12); border: 1px solid rgba(16,185,129,.4); color: #a7f3d0; }
+    .result-box.fail { display: block; background: rgba(239,68,68,.12); border: 1px solid rgba(239,68,68,.4); color: #fecaca; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .amt-in { color: var(--ok); font-weight: 700; }
+    .amt-out { color: var(--err); font-weight: 700; }
+    .pill { font-size: 0.75rem; padding: 3px 8px; border-radius: 999px; background: #1e2847; color: var(--muted); }
+    .pill.used { background: rgba(16,185,129,.15); color: var(--ok); }
+    code { background: #0d1326; padding: 2px 6px; border-radius: 6px; color: #c4b5fd; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Verificador Automático de Pagos — Prexpe</h1>
+        <div class="sub">Sesión persistente local (sin guardar contraseñas en texto plano y sin cerrar sesión)</div>
+      </div>
+      <div class="actions">
+        <span id="statusBadge" class="badge DISCONNECTED">Desconectado</span>
+        <button onclick="startBrowser()">Abrir Prexpe / Iniciar Sesión</button>
+        <button class="secondary" onclick="syncNow()">Sincronizar Ahora</button>
+      </div>
+    </header>
+
+    <div class="card" id="loginCard">
+      <h2>Conectar Cuenta Prexpe (Directo desde el Panel)</h2>
+      <div class="sub" style="margin-bottom:12px;">
+        Inicia sesión directamente aquí sin abrir ventanas externas. Tus datos no se guardan en texto plano.
+      </div>
+      <form id="loginForm" onsubmit="loginPrexpe(event)">
+        <div class="form-grid" style="grid-template-columns: 1fr 1fr auto; align-items: end;">
+          <div>
+            <label>Documento (DNI / CE / CPP)</label>
+            <input type="text" id="prexpeDoc" placeholder="Tu número de documento" required />
+          </div>
+          <div>
+            <label>Contraseña</label>
+            <input type="password" id="prexpePass" placeholder="••••••••" required />
+          </div>
+          <div>
+            <button type="submit" id="btnLogin">Conectar Cuenta</button>
+          </div>
+        </div>
+        <label style="display:flex; align-items:center; gap:8px; margin-top:10px; cursor:pointer;">
+          <input type="checkbox" id="saveEncrypted" style="width:auto;" />
+          Guardar credenciales cifradas localmente (Windows DPAPI)
+        </label>
+      </form>
+      <div id="loginResult" class="result-box"></div>
+      <div id="screenshotBox" style="display:none; margin-top:12px;">
+        <div class="sub" style="margin-bottom:6px;">Vista actual de Prexpe:</div>
+        <img id="sessionImg" alt="Vista Prexpe" style="max-width:100%; border-radius:10px; border:1px solid var(--border);" />
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h2>Verificar Pago</h2>
+        <form id="verifyForm" onsubmit="verifyPayment(event)">
+          <div class="form-grid">
+            <div>
+              <label>Monto esperado</label>
+              <input type="number" step="0.01" id="expectedAmount" placeholder="Ej. 50.00" required />
+            </div>
+            <div>
+              <label>Moneda</label>
+              <select id="currency">
+                <option value="PEN">PEN (Soles)</option>
+                <option value="USD">USD (Dólares)</option>
+              </select>
+            </div>
+            <div>
+              <label>ID Pedido / Orden (opcional)</label>
+              <input type="text" id="orderId" placeholder="Ej. PED-1045" />
+            </div>
+            <div>
+              <label>Texto / Referencia (opcional)</label>
+              <input type="text" id="referenceText" placeholder="Ej. Juan Perez" />
+            </div>
+            <div>
+              <label>Fecha desde (opcional)</label>
+              <input type="date" id="dateFrom" />
+            </div>
+            <div>
+              <label>Fecha hasta (opcional)</label>
+              <input type="date" id="dateTo" />
+            </div>
+          </div>
+          <div style="margin-top: 14px;">
+            <button type="submit">Verificar Monto y Fecha</button>
+          </div>
+        </form>
+        <div id="verifyResult" class="result-box"></div>
+        <div class="sub" style="margin-top: 14px;">
+          Endpoint API: <code>POST /api/verify</code> — Consulta automática desde tu tienda o bot.
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Últimas Verificaciones</h2>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Pedido</th>
+                <th>Monto</th>
+                <th>Estado</th>
+                <th>Detalle</th>
+              </tr>
+            </thead>
+            <tbody id="verifBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <h2 style="margin:0;">Transacciones Detectadas en Prexpe</h2>
+        <span class="sub" id="syncInfo">Última sincronización: —</span>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Fecha</th>
+              <th>Descripción</th>
+              <th>Monto</th>
+              <th>Estado</th>
+            </tr>
+          </thead>
+          <tbody id="txBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <h2 style="margin:0;">Pedidos de Embudos y Webs Externas (10 min)</h2>
+        <span class="sub"><code>POST /api/orders/create</code> &rarr; <code>POST /api/orders/{id}/confirm</code></span>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Pedido</th>
+              <th>Cliente</th>
+              <th>Monto</th>
+              <th>Estado</th>
+              <th>Expira</th>
+            </tr>
+          </thead>
+          <tbody id="ordersBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+        <div>
+          <h2 style="margin:0;">API de Verificación Automática (Estilo Binance)</h2>
+          <div class="sub">Credenciales privadas (<code>API Key</code> + <code>API Secret</code> con firma <code>HMAC-SHA256</code>) para que tu bot y webs verifiquen pagos.</div>
+        </div>
+        <div class="actions">
+          <span id="apiKeyBadge" class="badge DISCONNECTED">Sin API Key</span>
+          <button onclick="generateApiKeys()">Generar API Key y Secret</button>
+          <button class="secondary" onclick="revokeApiKeys()">Revocar</button>
+        </div>
+      </div>
+      <div id="apiKeysResult" class="result-box" style="word-break:break-all;"></div>
+    </div>
+  </div>
+
+  <script>
+    async function refreshAll() {
+      const [hRes, txRes, vRes, oRes, kRes] = await Promise.all([
+        fetch('/api/health'),
+        fetch('/api/transactions?limit=50'),
+        fetch('/api/verifications?limit=15'),
+        fetch('/api/orders?limit=20'),
+        fetch('/api/keys/status')
+      ]);
+      const health = await hRes.json();
+      const s = health.session;
+      const badge = document.getElementById('statusBadge');
+      badge.className = 'badge ' + s.status;
+      badge.textContent = s.status === 'ACTIVE' ? 'Sesión Activa' : (s.status === 'NEEDS_LOGIN' ? 'Requiere Login Manual' : 'Desconectado');
+      document.getElementById('syncInfo').textContent = 'Última sincronización: ' + (s.last_sync_at || '—');
+
+      const txData = await txRes.json();
+      const txBody = document.getElementById('txBody');
+      txBody.innerHTML = txData.items.map(t => `
+        <tr>
+          <td>${t.tx_date}</td>
+          <td>${escapeHtml(t.description || t.raw_text)}</td>
+          <td class="${t.direction === 'IN' ? 'amt-in' : 'amt-out'}">${t.direction === 'IN' ? '+' : '-'} ${t.currency} ${Number(t.amount).toFixed(2)}</td>
+          <td>${t.verified_for_order ? `<span class="pill used">Usado: ${escapeHtml(t.verified_for_order)}</span>` : '<span class="pill">Disponible</span>'}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="4" style="color:var(--muted)">Sin transacciones registradas aún.</td></tr>';
+
+      const vData = await vRes.json();
+      const vBody = document.getElementById('verifBody');
+      vBody.innerHTML = vData.items.map(v => `
+        <tr>
+          <td>${escapeHtml(v.order_id || '—')}</td>
+          <td>${v.currency} ${Number(v.expected_amount).toFixed(2)}</td>
+          <td><span class="pill ${v.status === 'VERIFIED' ? 'used' : ''}">${v.status}</span></td>
+          <td>${escapeHtml(v.notes)}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="4" style="color:var(--muted)">Sin verificaciones aún.</td></tr>';
+
+      const oData = await oRes.json();
+      const oBody = document.getElementById('ordersBody');
+      oBody.innerHTML = oData.items.map(o => `
+        <tr>
+          <td><code>${escapeHtml(o.order_id)}</code></td>
+          <td>${escapeHtml(o.customer_name || '—')}</td>
+          <td>${o.currency} ${Number(o.amount).toFixed(2)}</td>
+          <td><span class="pill ${o.status === 'ACCEPTED' ? 'used' : ''}">${o.status}</span></td>
+          <td>${escapeHtml(String(o.expires_at).slice(0, 19).replace('T', ' '))}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="5" style="color:var(--muted)">Sin pedidos de embudos aún.</td></tr>';
+
+      const kData = await kRes.json();
+      const kBadge = document.getElementById('apiKeyBadge');
+      kBadge.className = 'badge ' + (kData.configured ? 'ACTIVE' : 'NEEDS_LOGIN');
+      kBadge.textContent = kData.configured ? `Activa (${kData.api_key_masked})` : 'Sin generar';
+    }
+
+    async function generateApiKeys() {
+      const res = await fetch('/api/keys/generate', { method: 'POST' });
+      const data = await res.json();
+      const box = document.getElementById('apiKeysResult');
+      if (!res.ok) {
+        box.className = 'result-box fail';
+        box.textContent = data.detail || 'Error al generar credenciales.';
+        return;
+      }
+      box.className = 'result-box ok';
+      box.innerHTML = `
+        <strong>Guarda estas credenciales ahora (el Secret queda cifrado con DPAPI):</strong><br/>
+        API Key: <code>${escapeHtml(data.api_key)}</code><br/>
+        API Secret: <code>${escapeHtml(data.api_secret)}</code>
+      `;
+      await refreshAll();
+    }
+
+    async function revokeApiKeys() {
+      await fetch('/api/keys', { method: 'DELETE' });
+      const box = document.getElementById('apiKeysResult');
+      box.className = 'result-box';
+      box.style.display = 'none';
+      await refreshAll();
+    }
+
+    async function loginPrexpe(e) {
+      e.preventDefault();
+      const btn = document.getElementById('btnLogin');
+      const box = document.getElementById('loginResult');
+      const shotBox = document.getElementById('screenshotBox');
+      btn.disabled = true;
+      btn.textContent = 'Conectando...';
+      box.className = 'result-box';
+      box.style.display = 'none';
+      try {
+        const res = await fetch('/api/session/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            document: document.getElementById('prexpeDoc').value,
+            password: document.getElementById('prexpePass').value,
+            save_encrypted: document.getElementById('saveEncrypted').checked
+          })
+        });
+        const data = await res.json();
+        document.getElementById('prexpePass').value = '';
+        box.className = 'result-box ' + (data.ok ? 'ok' : 'fail');
+        box.style.display = 'block';
+        box.textContent = data.message || (data.ok ? 'Sesión iniciada.' : 'No se pudo iniciar sesión.');
+        if (!data.ok) {
+          document.getElementById('sessionImg').src = '/api/session/screenshot?t=' + Date.now();
+          shotBox.style.display = 'block';
+        } else {
+          shotBox.style.display = 'none';
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Conectar Cuenta';
+        await refreshAll();
+      }
+    }
+
+    async function startBrowser() {
+      const btn = event && event.target ? event.target : null;
+      if (btn) { btn.disabled = true; btn.textContent = 'Abriendo Prexpe...'; }
+      try {
+        const res = await fetch('/api/session/start', { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.detail || 'No se pudo abrir el navegador.');
+        } else {
+          document.getElementById('syncInfo').textContent =
+            'Navegador abierto en Prexpe. Revisa la ventana de Chromium (o barra de tareas) para iniciar sesión.';
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Abrir Prexpe / Iniciar Sesión'; }
+        await refreshAll();
+      }
+    }
+
+    async function syncNow() {
+      const res = await fetch('/api/sync', { method: 'POST' });
+      const data = await res.json();
+      if (!data.ok && data.error) alert(data.error);
+      await refreshAll();
+    }
+
+    async function verifyPayment(e) {
+      e.preventDefault();
+      const body = {
+        expected_amount: parseFloat(document.getElementById('expectedAmount').value),
+        currency: document.getElementById('currency').value,
+        order_id: document.getElementById('orderId').value || null,
+        reference_text: document.getElementById('referenceText').value || null,
+        date_from: document.getElementById('dateFrom').value || null,
+        date_to: document.getElementById('dateTo').value || null
+      };
+      const res = await fetch('/api/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      const box = document.getElementById('verifyResult');
+      box.className = 'result-box ' + (data.verified ? 'ok' : 'fail');
+      box.textContent = data.verified
+        ? `VERIFICADO: ${data.transaction.currency} ${Number(data.transaction.amount).toFixed(2)} (${data.transaction.tx_date})`
+        : `NO ENCONTRADO: ${data.message}`;
+      await refreshAll();
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    refreshAll();
+    setInterval(refreshAll, 10000);
+  </script>
+</body>
+</html>

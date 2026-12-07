@@ -1,0 +1,306 @@
+"""API FastAPI y servidor del panel web para verificación de pagos Prexpe."""
+
+import json
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from api_auth import (
+    generate_api_credentials,
+    get_active_credentials,
+    mask_api_key,
+    revoke_api_credentials,
+    verify_binance_auth,
+)
+from browser_session import PrexpeSessionManager
+from cloud_sync import is_gas_enabled, is_supabase_enabled
+from config import API_SECRET_KEY, BASE_DIR, DATA_DIR, DEFAULT_AMOUNT_TOLERANCE, HOST, IS_VERCEL, PORT
+from security import save_encrypted_note
+from storage import get_order, init_db, list_orders, list_transactions, list_verifications
+from verifier import confirm_payment_order, create_payment_order, verify_payment
+
+session_manager = PrexpeSessionManager()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    yield
+    if not IS_VERCEL:
+        await session_manager.shutdown_browser_only()
+
+
+app = FastAPI(
+    title="Verificador de Pagos Prexpe",
+    version="1.2.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+STATIC_DIR = BASE_DIR / "static"
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+async def require_api_key(
+    request: Request,
+    x_api_key: str | None = Header(default=None),
+    x_timestamp: str | None = Header(default=None),
+    x_signature: str | None = Header(default=None),
+    x_api_secret: str | None = Header(default=None),
+) -> None:
+    """Protege endpoints con credenciales estilo Binance (API Key + HMAC-SHA256) o API_SECRET_KEY."""
+    if API_SECRET_KEY and x_api_key == API_SECRET_KEY:
+        return
+
+    creds = get_active_credentials()
+    if creds:
+        # Permitir uso directo desde el propio panel local (127.0.0.1 / localhost) si no envía X-API-KEY
+        client_host = request.client.host if request.client else ""
+        is_local_ui = (
+            not IS_VERCEL
+            and client_host in ("127.0.0.1", "::1", "localhost")
+            and not x_api_key
+            and not x_signature
+            and not x_api_secret
+        )
+        if is_local_ui:
+            return
+
+        body_bytes = await request.body()
+        ok, err = verify_binance_auth(
+            creds=creds,
+            header_key=x_api_key,
+            header_timestamp=x_timestamp,
+            header_signature=x_signature,
+            header_secret=x_api_secret,
+            method=request.method,
+            path=request.url.path,
+            body_text=body_bytes.decode("utf-8", errors="ignore"),
+        )
+        if not ok:
+            raise HTTPException(status_code=401, detail=err)
+        return
+
+    if API_SECRET_KEY and x_api_key != API_SECRET_KEY:
+        raise HTTPException(status_code=401, detail="X-API-Key inválida o faltante.")
+
+
+class VerifyRequest(BaseModel):
+    expected_amount: float = Field(..., gt=0, description="Monto esperado a verificar")
+    currency: str = Field(default="PEN", description="Moneda: PEN o USD")
+    order_id: str | None = Field(default=None, description="ID de pedido para marcar el pago como usado")
+    date_from: str | None = Field(default=None, description="Fecha mínima YYYY-MM-DD")
+    date_to: str | None = Field(default=None, description="Fecha máxima YYYY-MM-DD")
+    reference_text: str | None = Field(default=None, description="Texto o nombre opcional en la descripción")
+    tolerance: float = Field(default=DEFAULT_AMOUNT_TOLERANCE, ge=0)
+    claim_transaction: bool = Field(default=True)
+    allow_reused: bool = Field(default=False)
+
+
+class LoginRequest(BaseModel):
+    document: str = Field(..., min_length=4, description="Número de documento Prexpe")
+    password: str = Field(..., min_length=4, description="Contraseña Prexpe")
+    save_encrypted: bool = Field(default=False, description="Guardar cifrado con Windows DPAPI")
+
+
+class CreateOrderRequest(BaseModel):
+    amount: float = Field(..., gt=0, description="Monto único a cobrar")
+    currency: str = Field(default="PEN", description="Moneda: PEN o USD")
+    customer_name: str = Field(default="", description="Nombre o referencia del cliente")
+    callback_url: str = Field(default="", description="Webhook de tu web para notificar ACCEPTED o REJECTED")
+    ttl_minutes: int = Field(default=10, ge=1, le=120, description="Minutos de validez del pedido")
+
+
+@app.get("/")
+async def index() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/health")
+async def health() -> dict[str, Any]:
+    return {
+        "ok": True,
+        "mode": "vercel-serverless" if IS_VERCEL else "worker-local",
+        "supabase_enabled": is_supabase_enabled(),
+        "google_script_enabled": is_gas_enabled(),
+        "session": session_manager.get_state(),
+    }
+
+
+@app.post("/api/session/start", dependencies=[Depends(require_api_key)])
+async def start_session() -> dict[str, Any]:
+    """Abre el navegador persistente en Prexpe (solo disponible en el VPS/PC worker)."""
+    if IS_VERCEL:
+        raise HTTPException(
+            status_code=400,
+            detail="El navegador persistente de Prexpe corre en tu VPS/PC worker, no en Vercel.",
+        )
+    state = await session_manager.start(headless=False)
+    return {"ok": True, "session": state}
+
+
+@app.post("/api/session/login", dependencies=[Depends(require_api_key)])
+async def login_session(payload: LoginRequest) -> dict[str, Any]:
+    """Inicia sesión en Prexpe directamente desde el panel sin exponer datos en texto plano."""
+    if IS_VERCEL:
+        raise HTTPException(
+            status_code=400,
+            detail="El inicio de sesión corre en tu VPS/PC worker, no en Vercel.",
+        )
+    if payload.save_encrypted:
+        save_encrypted_note(
+            DATA_DIR / "prexpe_creds.dpapi",
+            json.dumps({"document": payload.document, "password": payload.password}),
+        )
+    return await session_manager.login_with_credentials(payload.document, payload.password)
+
+
+@app.get("/api/session/screenshot", dependencies=[Depends(require_api_key)])
+async def session_screenshot() -> Response:
+    """Devuelve captura actual de la sesión de Prexpe para diagnóstico en el panel."""
+    if IS_VERCEL:
+        raise HTTPException(status_code=400, detail="No disponible en Vercel.")
+    img = await session_manager.get_screenshot_bytes()
+    if not img:
+        raise HTTPException(status_code=404, detail="No hay captura disponible aún.")
+    return Response(content=img, media_type="image/png")
+
+
+@app.post("/api/sync", dependencies=[Depends(require_api_key)])
+async def sync_now() -> dict[str, Any]:
+    """Sincroniza inmediatamente las transacciones visibles en Prexpe."""
+    if IS_VERCEL:
+        raise HTTPException(
+            status_code=400,
+            detail="La sincronización del navegador corre en tu VPS/PC worker.",
+        )
+    return await session_manager.sync_transactions()
+
+
+@app.get("/api/transactions", dependencies=[Depends(require_api_key)])
+async def get_transactions(
+    limit: int = 100,
+    direction: str | None = None,
+    only_unclaimed: bool = False,
+) -> dict[str, Any]:
+    items = list_transactions(limit=limit, direction=direction, only_unclaimed=only_unclaimed)
+    return {"items": items, "count": len(items)}
+
+
+@app.post("/api/verify", dependencies=[Depends(require_api_key)])
+async def verify_endpoint(payload: VerifyRequest) -> dict[str, Any]:
+    """Verifica automáticamente si un monto/fecha existe en las transacciones de Prexpe."""
+    try:
+        return verify_payment(
+            expected_amount=payload.expected_amount,
+            currency=payload.currency,
+            order_id=payload.order_id,
+            date_from=payload.date_from,
+            date_to=payload.date_to,
+            reference_text=payload.reference_text,
+            tolerance=payload.tolerance,
+            claim_transaction=payload.claim_transaction,
+            allow_reused=payload.allow_reused,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/verifications", dependencies=[Depends(require_api_key)])
+async def get_verifications(limit: int = 50) -> dict[str, Any]:
+    items = list_verifications(limit=limit)
+    return {"items": items, "count": len(items)}
+
+
+@app.post("/api/orders/create", dependencies=[Depends(require_api_key)])
+async def api_create_order(payload: CreateOrderRequest) -> dict[str, Any]:
+    """Crea un pedido único (10 min por defecto) para embudos y páginas externas."""
+    try:
+        order = create_payment_order(
+            amount=payload.amount,
+            currency=payload.currency,
+            customer_name=payload.customer_name,
+            callback_url=payload.callback_url,
+            ttl_minutes=payload.ttl_minutes,
+        )
+        return {"ok": True, "order": order}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/orders/{order_id}/confirm", dependencies=[Depends(require_api_key)])
+async def api_confirm_order(order_id: str) -> dict[str, Any]:
+    """Botón 'Ya pagué': sincroniza Prexpe si el worker está activo y valida el pedido."""
+    if not IS_VERCEL and session_manager.status == "ACTIVE":
+        await session_manager.sync_transactions()
+    try:
+        return confirm_payment_order(order_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/orders/{order_id}", dependencies=[Depends(require_api_key)])
+async def api_get_order(order_id: str) -> dict[str, Any]:
+    order = get_order(order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado.")
+    return {"ok": True, "order": order}
+
+
+@app.get("/api/orders", dependencies=[Depends(require_api_key)])
+async def api_list_orders(limit: int = 50) -> dict[str, Any]:
+    items = list_orders(limit=limit)
+    return {"items": items, "count": len(items)}
+
+
+@app.get("/api/keys/status")
+async def api_keys_status() -> dict[str, Any]:
+    creds = get_active_credentials()
+    if not creds:
+        return {"configured": False, "api_key_masked": None, "source": None}
+    return {
+        "configured": True,
+        "api_key_masked": mask_api_key(creds["api_key"]),
+        "source": creds["source"],
+    }
+
+
+@app.post("/api/keys/generate")
+async def api_keys_generate() -> dict[str, Any]:
+    """Genera un nuevo par API Key + API Secret estilo Binance (cifrado con DPAPI en local)."""
+    if IS_VERCEL:
+        raise HTTPException(
+            status_code=400,
+            detail="En Vercel configura PREXPE_API_KEY y PREXPE_API_SECRET en Environment Variables.",
+        )
+    pair = generate_api_credentials()
+    return {
+        "ok": True,
+        "api_key": pair["api_key"],
+        "api_secret": pair["api_secret"],
+        "note": "Guarda tu API Secret ahora en un lugar seguro; queda cifrado localmente con Windows DPAPI.",
+    }
+
+
+@app.delete("/api/keys")
+async def api_keys_revoke() -> dict[str, Any]:
+    removed = revoke_api_credentials()
+    return {"ok": True, "revoked": removed}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("app:app", host=HOST, port=PORT, reload=False)

@@ -1,0 +1,18 @@
+# Datos privados y sesión persistente (NUNCA subir a GitHub)
+browser_profile/
+data/
+.env
+*.db
+*.sqlite
+*.sqlite3
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Vercel / OS
+.vercel/
+.DS_Store
+Thumbs.db

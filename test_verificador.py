@@ -1,0 +1,199 @@
+"""Pruebas unitarias y de integración para el Verificador de Pagos Prexpe."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+import config
+import storage
+from app import app
+from browser_session import (
+    _extract_from_json_payload,
+    parse_amount_and_direction,
+    parse_date_from_text,
+)
+from security import protect_secret, unprotect_secret
+from verifier import verify_payment
+
+
+class TestPrexpeVerificador(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self._db_path = Path(self._tmp.name) / "test_prexpe.db"
+        self._patch_storage = patch.object(storage, "DB_PATH", self._db_path)
+        self._patch_config = patch.object(config, "DB_PATH", self._db_path)
+        self._patch_storage.start()
+        self._patch_config.start()
+        storage.init_db()
+
+    def tearDown(self) -> None:
+        self._patch_storage.stop()
+        self._patch_config.stop()
+        self._tmp.cleanup()
+
+    def test_dpapi_encrypt_decrypt(self) -> None:
+        secret = "MiClaveSecreta123!"
+        encrypted = protect_secret(secret)
+        self.assertNotEqual(encrypted, secret)
+        self.assertEqual(unprotect_secret(encrypted), secret)
+
+    def test_parsers_amount_and_date(self) -> None:
+        self.assertEqual(parse_amount_and_direction("+ S/ 125.50 Transferencia"), (125.50, "PEN", "IN"))
+        self.assertEqual(parse_amount_and_direction("- USD 40.00 Compra"), (40.00, "USD", "OUT"))
+        self.assertEqual(parse_date_from_text("Pago recibido 07/12/2026")[0], "2026-12-07")
+        self.assertEqual(parse_date_from_text("2026-12-05 abono")[0], "2026-12-05")
+
+    def test_json_payload_extractor(self) -> None:
+        sample = {
+            "data": {
+                "movements": [
+                    {"amount": 85.00, "date": "2026-12-07", "description": "Yape recibido", "currency": "PEN"},
+                    {"amount": -20.00, "date": "2026-12-07", "description": "Pago servicio", "currency": "PEN"},
+                ]
+            }
+        }
+        items = _extract_from_json_payload(sample)
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0]["direction"], "IN")
+        self.assertEqual(items[1]["direction"], "OUT")
+
+    def test_verify_payment_and_prevent_double_claim(self) -> None:
+        storage.upsert_transactions(
+            [
+                {
+                    "tx_date": "2026-12-07",
+                    "description": "Transferencia de Juan Perez",
+                    "amount": 150.00,
+                    "currency": "PEN",
+                    "direction": "IN",
+                }
+            ]
+        )
+        res1 = verify_payment(
+            expected_amount=150.00,
+            currency="PEN",
+            order_id="ORD-001",
+            date_from="2026-12-07",
+            date_to="2026-12-07",
+        )
+        self.assertTrue(res1["verified"])
+        self.assertEqual(res1["transaction"]["verified_for_order"], "ORD-001")
+
+        # Segundo pedido con el mismo monto no debe reutilizar el mismo abono
+        res2 = verify_payment(
+            expected_amount=150.00,
+            currency="PEN",
+            order_id="ORD-002",
+            date_from="2026-12-07",
+            date_to="2026-12-07",
+        )
+        self.assertFalse(res2["verified"])
+
+    def test_api_endpoints(self) -> None:
+        storage.upsert_transactions(
+            [
+                {
+                    "tx_date": "2026-12-07",
+                    "description": "Abono cliente Maria",
+                    "amount": 75.50,
+                    "currency": "PEN",
+                    "direction": "IN",
+                }
+            ]
+        )
+        client = TestClient(app)
+        health = client.get("/api/health")
+        self.assertEqual(health.status_code, 200)
+        self.assertTrue(health.json()["ok"])
+
+        verify = client.post(
+            "/api/verify",
+            json={"expected_amount": 75.50, "currency": "PEN", "order_id": "ORD-99"},
+        )
+        self.assertEqual(verify.status_code, 200)
+        self.assertTrue(verify.json()["verified"])
+
+    def test_funnel_order_create_and_confirm_accept_reject(self) -> None:
+        from datetime import datetime, timezone
+
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        storage.upsert_transactions(
+            [
+                {
+                    "tx_date": today,
+                    "description": "Yape cliente embudo",
+                    "amount": 99.00,
+                    "currency": "PEN",
+                    "direction": "IN",
+                }
+            ]
+        )
+        client = TestClient(app)
+
+        # 1. Crear pedido que coincide -> ACCEPTED
+        c1 = client.post(
+            "/api/orders/create",
+            json={"amount": 99.00, "currency": "PEN", "customer_name": "Carlos", "ttl_minutes": 10},
+        )
+        self.assertEqual(c1.status_code, 200)
+        order1 = c1.json()["order"]["order_id"]
+
+        conf1 = client.post(f"/api/orders/{order1}/confirm")
+        self.assertEqual(conf1.status_code, 200)
+        self.assertEqual(conf1.json()["status"], "ACCEPTED")
+        self.assertTrue(conf1.json()["verified"])
+
+        # 2. Crear pedido sin abono -> REJECTED
+        c2 = client.post(
+            "/api/orders/create",
+            json={"amount": 250.00, "currency": "PEN", "customer_name": "Ana", "ttl_minutes": 10},
+        )
+        order2 = c2.json()["order"]["order_id"]
+        conf2 = client.post(f"/api/orders/{order2}/confirm")
+        self.assertEqual(conf2.status_code, 200)
+        self.assertEqual(conf2.json()["status"], "REJECTED")
+        self.assertFalse(conf2.json()["verified"])
+
+    def test_binance_style_hmac_auth(self) -> None:
+        import json
+        import time
+        import api_auth
+
+        creds_file = Path(self._tmp.name) / "api_credentials.dpapi"
+        with patch.object(api_auth, "CREDS_FILE", creds_file):
+            pair = api_auth.generate_api_credentials()
+            client = TestClient(app)
+
+            # Sin credenciales -> 401 cuando se envía X-API-KEY inválida
+            bad = client.post(
+                "/api/orders/create",
+                json={"amount": 25.00, "currency": "PEN"},
+                headers={"X-API-KEY": "pk_invalida"},
+            )
+            self.assertEqual(bad.status_code, 401)
+
+            # Con firma HMAC-SHA256 estilo Binance válida -> 200 OK
+            body_str = json.dumps({"amount": 25.00, "currency": "PEN"})
+            ts = str(int(time.time() * 1000))
+            sig = api_auth.compute_hmac_signature(
+                pair["api_secret"], ts, "POST", "/api/orders/create", body_str
+            )
+            ok_res = client.post(
+                "/api/orders/create",
+                content=body_str,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-API-KEY": pair["api_key"],
+                    "X-TIMESTAMP": ts,
+                    "X-SIGNATURE": sig,
+                },
+            )
+            self.assertEqual(ok_res.status_code, 200)
+            self.assertTrue(ok_res.json()["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()
