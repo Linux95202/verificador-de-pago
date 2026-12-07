@@ -270,7 +270,13 @@ async def auth_login(request: Request, payload: PanelAuthRequest) -> JSONRespons
         )
 
     uname = payload.username.strip().lower()
-    user = get_panel_user(uname)
+    try:
+        user = get_panel_user(uname)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Error conectando con la base de datos: {exc}",
+        ) from exc
     if not user or not verify_password(payload.password, user["password_hash"]):
         record_failed_attempt(ip)
         raise HTTPException(status_code=401, detail="Usuario o contraseña incorrectos.")

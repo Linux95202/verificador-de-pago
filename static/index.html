@@ -500,7 +500,7 @@
         document.getElementById('prexpePass').value = '';
         box.className = 'result-box ' + (data.ok ? 'ok' : 'fail');
         box.style.display = 'block';
-        box.textContent = data.message || (data.ok ? 'Sesión iniciada.' : 'No se pudo iniciar sesión.');
+        box.textContent = data.message || data.detail || (data.ok ? 'Sesión iniciada.' : 'No se pudo iniciar sesión.');
         if (!data.ok) {
           document.getElementById('sessionImg').src = '/api/session/screenshot?t=' + Date.now();
           shotBox.style.display = 'block';
