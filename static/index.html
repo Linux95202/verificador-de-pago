@@ -113,18 +113,18 @@
     <header>
       <div>
         <h1>Verificador Automático de Pagos — Prexpe</h1>
-        <div class="sub">Sesión persistente local (sin guardar contraseñas en texto plano y sin cerrar sesión)</div>
+        <div class="sub">Recepción automática de pagos vía App Android (APK) &rarr; Supabase &rarr; Vercel</div>
       </div>
       <div class="actions">
-        <span id="statusBadge" class="badge DISCONNECTED">Desconectado</span>
+        <span id="statusBadge" class="badge ACTIVE">En Línea</span>
         <button class="secondary" onclick="logoutPanel()">Salir</button>
       </div>
     </header>
 
     <nav class="tabs" id="tabNav">
-      <button type="button" class="tab-btn active" onclick="switchTab('prexpe', this)">Prexpe (Cuenta)</button>
-      <button type="button" class="tab-btn" onclick="switchTab('verificar', this)">Transacciones y Verificar</button>
+      <button type="button" class="tab-btn active" onclick="switchTab('verificar', this)">Transacciones y Verificar</button>
       <button type="button" class="tab-btn" onclick="switchTab('pedidos', this)">Pedidos (Embudos)</button>
+      <button type="button" class="tab-btn" onclick="switchTab('apk', this)">App Móvil (APK)</button>
       <button type="button" class="tab-btn" onclick="switchTab('integraciones', this)">API y Google Script</button>
       <button type="button" class="tab-btn" onclick="switchTab('seguridad', this)">Seguridad</button>
     </nav>
@@ -155,36 +155,21 @@
     </div>
     </section>
 
-    <section class="tab-panel active" id="tab-prexpe">
-    <div class="card" id="loginCard">
-      <h2>Conectar Cuenta Prexpe (Directo desde el Panel)</h2>
-      <div class="sub" style="margin-bottom:12px;">
-        Inicia sesión directamente aquí sin abrir ventanas externas. Tus datos no se guardan en texto plano.
-      </div>
-      <form id="loginForm" onsubmit="loginPrexpe(event)">
-        <div class="form-grid" style="grid-template-columns: 1fr 1fr auto; align-items: end;">
-          <div>
-            <label>Documento (DNI / CE / CPP)</label>
-            <input type="text" id="prexpeDoc" placeholder="Tu número de documento" required />
-          </div>
-          <div>
-            <label>Contraseña</label>
-            <input type="password" id="prexpePass" placeholder="••••••••" required />
-          </div>
-          <div>
-            <button type="submit" id="btnLogin">Conectar Cuenta</button>
-          </div>
+    <section class="tab-panel" id="tab-apk">
+      <div class="card">
+        <h2>App Android — Prexpe Sync (APK)</h2>
+        <div class="sub" style="margin-bottom:14px;">
+          La app lee las notificaciones de Prexpe en tu celular Android y envía cada pago al instante a <code>POST /api/integrations/push-notification</code> firmado con HMAC-SHA256.
         </div>
-      </form>
-      <div id="loginResult" class="result-box"></div>
-      <div id="screenshotBox" style="display:none; margin-top:12px;">
-        <div class="sub" style="margin-bottom:6px;">Vista actual de Prexpe:</div>
-        <img id="sessionImg" alt="Vista Prexpe" style="max-width:100%; border-radius:10px; border:1px solid var(--border);" />
+        <div style="display:grid; gap:10px; font-size:0.9rem; color:#d4d4d4;">
+          <div>1. Descarga e instala el APK desde <strong>GitHub &rarr; Releases</strong> (<code>prexpe-sync.apk</code>).</div>
+          <div>2. En la pestaña <strong>API y Google Script</strong>, haz clic en <strong>Ver / Ocultar</strong> para copiar tu <code>API Key</code> y <code>API Secret</code>.</div>
+          <div>3. En la app Android pega la URL de Vercel, tu <code>API Key</code> y <code>API Secret</code>, activa el acceso a notificaciones y quita la restricción de batería.</div>
+        </div>
       </div>
-    </div>
     </section>
 
-    <section class="tab-panel" id="tab-verificar">
+    <section class="tab-panel active" id="tab-verificar">
     <div class="grid">
       <div class="card">
         <h2>Verificar Pago</h2>
@@ -353,11 +338,10 @@
         ]);
         if (!hRes.ok) return;
       const health = await hRes.json();
-      const s = health.session;
       const badge = document.getElementById('statusBadge');
-      badge.className = 'badge ' + s.status;
-      badge.textContent = s.status === 'ACTIVE' ? 'Sesión Activa' : (s.status === 'NEEDS_LOGIN' ? 'Requiere Login Manual' : 'Desconectado');
-      document.getElementById('syncInfo').textContent = 'Última sincronización: ' + (s.last_sync_at || '—');
+      badge.className = 'badge ' + (health.supabase_enabled ? 'ACTIVE' : 'NEEDS_LOGIN');
+      badge.textContent = health.supabase_enabled ? 'Supabase Conectado' : 'Modo Local';
+      document.getElementById('syncInfo').textContent = 'Fuente: App Android (APK)';
 
       const txData = await txRes.json();
       const txBody = document.getElementById('txBody');
@@ -501,43 +485,6 @@
       box.className = 'result-box';
       box.style.display = 'none';
       await refreshAll();
-    }
-
-    async function loginPrexpe(e) {
-      e.preventDefault();
-      const btn = document.getElementById('btnLogin');
-      const box = document.getElementById('loginResult');
-      const shotBox = document.getElementById('screenshotBox');
-      btn.disabled = true;
-      btn.textContent = 'Conectando...';
-      box.className = 'result-box';
-      box.style.display = 'none';
-      try {
-        const res = await fetch('/api/session/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            document: document.getElementById('prexpeDoc').value,
-            password: document.getElementById('prexpePass').value,
-            save_encrypted: false
-          })
-        });
-        const data = await res.json();
-        document.getElementById('prexpePass').value = '';
-        box.className = 'result-box ' + (data.ok ? 'ok' : 'fail');
-        box.style.display = 'block';
-        box.textContent = data.message || data.detail || (data.ok ? 'Sesión iniciada.' : 'No se pudo iniciar sesión.');
-        if (!data.ok) {
-          document.getElementById('sessionImg').src = '/api/session/screenshot?t=' + Date.now();
-          shotBox.style.display = 'block';
-        } else {
-          shotBox.style.display = 'none';
-        }
-      } finally {
-        btn.disabled = false;
-        btn.textContent = 'Conectar Cuenta';
-        await refreshAll();
-      }
     }
 
     async function verifyPayment(e) {

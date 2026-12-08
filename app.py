@@ -1,14 +1,12 @@
 """API FastAPI y servidor del panel web para verificación de pagos Prexpe."""
 
-import asyncio
-import json
 import os
 from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -19,7 +17,6 @@ from api_auth import (
     revoke_api_credentials,
     verify_binance_auth,
 )
-from browser_session import PrexpeSessionManager
 from cloud_sync import (
     get_gas_config,
     is_gas_enabled,
@@ -29,7 +26,8 @@ from cloud_sync import (
     sb_keepalive_ping,
     test_gas_connection,
 )
-from config import API_SECRET_KEY, BASE_DIR, DATA_DIR, DEFAULT_AMOUNT_TOLERANCE, HOST, IS_VERCEL, PORT
+from config import API_SECRET_KEY, BASE_DIR, DEFAULT_AMOUNT_TOLERANCE, HOST, IS_VERCEL, PORT
+from notif_parser import parse_notification
 from panel_auth import (
     COOKIE_NAME,
     SESSION_TTL_SECONDS,
@@ -41,8 +39,6 @@ from panel_auth import (
     verify_password,
     verify_session_token,
 )
-from security import save_encrypted_note
-from notif_parser import parse_notification
 from storage import (
     get_order,
     get_panel_user,
@@ -57,9 +53,6 @@ from storage import (
 )
 from verifier import confirm_payment_order, create_payment_order, verify_payment
 
-session_manager = PrexpeSessionManager()
-
-
 def _ensure_single_admin() -> None:
     """Asegura que exista únicamente el usuario admin inicial (sin registro público)."""
     try:
@@ -67,7 +60,6 @@ def _ensure_single_admin() -> None:
             initial_pw = os.getenv("PANEL_ADMIN_PASSWORD", "admin2027")
             upsert_panel_user("admin", hash_password(initial_pw))
     except Exception:
-        # Evita tumbar el arranque serverless si Supabase aún no tiene la tabla o falla la red
         pass
 
 
@@ -79,8 +71,6 @@ async def lifespan(_app: FastAPI):
     except Exception:
         pass
     yield
-    if not IS_VERCEL:
-        await session_manager.shutdown_browser_only()
 
 
 app = FastAPI(
@@ -181,12 +171,6 @@ class VerifyRequest(BaseModel):
     allow_reused: bool = Field(default=False)
 
 
-class LoginRequest(BaseModel):
-    document: str = Field(..., min_length=4, description="Número de documento Prexpe")
-    password: str = Field(..., min_length=4, description="Contraseña Prexpe")
-    save_encrypted: bool = Field(default=False, description="Guardar cifrado con Windows DPAPI")
-
-
 class CreateOrderRequest(BaseModel):
     amount: float = Field(..., gt=0, description="Monto único a cobrar")
     currency: str = Field(default="PEN", description="Moneda: PEN o USD")
@@ -228,10 +212,10 @@ async def index() -> FileResponse:
 async def health() -> dict[str, Any]:
     return {
         "ok": True,
-        "mode": "vercel-serverless" if IS_VERCEL else "worker-local",
+        "mode": "vercel-serverless" if IS_VERCEL else "local",
         "supabase_enabled": is_supabase_enabled(),
         "google_script_enabled": is_gas_enabled(),
-        "session": session_manager.get_state(),
+        "source": "android_app",
     }
 
 
@@ -317,56 +301,6 @@ async def auth_change_password(
     return {"ok": True, "message": "Contraseña actualizada correctamente."}
 
 
-@app.post("/api/session/start", dependencies=[Depends(require_api_key)])
-async def start_session() -> dict[str, Any]:
-    """Abre el navegador persistente en Prexpe (solo disponible en el VPS/PC worker)."""
-    if IS_VERCEL:
-        raise HTTPException(
-            status_code=400,
-            detail="El navegador persistente de Prexpe corre en tu VPS/PC worker, no en Vercel.",
-        )
-    state = await session_manager.start(headless=False)
-    return {"ok": True, "session": state}
-
-
-@app.post("/api/session/login", dependencies=[Depends(require_api_key)])
-async def login_session(payload: LoginRequest) -> dict[str, Any]:
-    """Inicia sesión en Prexpe directamente desde el panel sin exponer datos en texto plano."""
-    if IS_VERCEL:
-        raise HTTPException(
-            status_code=400,
-            detail="El inicio de sesión corre en tu VPS/PC worker, no en Vercel.",
-        )
-    if payload.save_encrypted:
-        save_encrypted_note(
-            DATA_DIR / "prexpe_creds.dpapi",
-            json.dumps({"document": payload.document, "password": payload.password}),
-        )
-    return await session_manager.login_with_credentials(payload.document, payload.password)
-
-
-@app.get("/api/session/screenshot", dependencies=[Depends(require_api_key)])
-async def session_screenshot() -> Response:
-    """Devuelve captura actual de la sesión de Prexpe para diagnóstico en el panel."""
-    if IS_VERCEL:
-        raise HTTPException(status_code=400, detail="No disponible en Vercel.")
-    img = await session_manager.get_screenshot_bytes()
-    if not img:
-        raise HTTPException(status_code=404, detail="No hay captura disponible aún.")
-    return Response(content=img, media_type="image/png")
-
-
-@app.post("/api/sync", dependencies=[Depends(require_api_key)])
-async def sync_now() -> dict[str, Any]:
-    """Sincroniza inmediatamente las transacciones visibles en Prexpe."""
-    if IS_VERCEL:
-        raise HTTPException(
-            status_code=400,
-            detail="La sincronización del navegador corre en tu VPS/PC worker.",
-        )
-    return await session_manager.sync_transactions()
-
-
 @app.get("/api/transactions", dependencies=[Depends(require_api_key)])
 async def get_transactions(
     limit: int = 100,
@@ -420,12 +354,7 @@ async def api_create_order(payload: CreateOrderRequest) -> dict[str, Any]:
 
 @app.post("/api/orders/{order_id}/confirm", dependencies=[Depends(require_api_key)])
 async def api_confirm_order(order_id: str) -> dict[str, Any]:
-    """Botón 'Ya pagué': sincroniza rápido (máx 4s) sin bloquear ni fallar y valida el pedido."""
-    if not IS_VERCEL and session_manager.status == "ACTIVE":
-        try:
-            await asyncio.wait_for(session_manager.sync_transactions(), timeout=4.0)
-        except Exception:
-            pass
+    """Botón 'Ya pagué': valida el pedido contra los pagos recibidos."""
     try:
         return confirm_payment_order(order_id)
     except KeyError as exc:

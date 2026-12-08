@@ -12,11 +12,6 @@ import cloud_sync
 import config
 import storage
 from app import app
-from browser_session import (
-    _extract_from_json_payload,
-    parse_amount_and_direction,
-    parse_date_from_text,
-)
 from security import protect_secret, unprotect_secret
 from verifier import verify_payment
 
@@ -51,26 +46,6 @@ class TestPrexpeVerificador(unittest.TestCase):
         encrypted = protect_secret(secret)
         self.assertNotEqual(encrypted, secret)
         self.assertEqual(unprotect_secret(encrypted), secret)
-
-    def test_parsers_amount_and_date(self) -> None:
-        self.assertEqual(parse_amount_and_direction("+ S/ 125.50 Transferencia"), (125.50, "PEN", "IN"))
-        self.assertEqual(parse_amount_and_direction("- USD 40.00 Compra"), (40.00, "USD", "OUT"))
-        self.assertEqual(parse_date_from_text("Pago recibido 07/12/2026")[0], "2026-12-07")
-        self.assertEqual(parse_date_from_text("2026-12-05 abono")[0], "2026-12-05")
-
-    def test_json_payload_extractor(self) -> None:
-        sample = {
-            "data": {
-                "movements": [
-                    {"amount": 85.00, "date": "2026-12-07", "description": "Yape recibido", "currency": "PEN"},
-                    {"amount": -20.00, "date": "2026-12-07", "description": "Pago servicio", "currency": "PEN"},
-                ]
-            }
-        }
-        items = _extract_from_json_payload(sample)
-        self.assertEqual(len(items), 2)
-        self.assertEqual(items[0]["direction"], "IN")
-        self.assertEqual(items[1]["direction"], "OUT")
 
     def test_verify_payment_and_prevent_double_claim(self) -> None:
         storage.upsert_transactions(
