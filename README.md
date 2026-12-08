@@ -1,27 +1,19 @@
-# Verificador Automático de Pagos — Prexpe
+# Verificador de Pagos Prexpe
 
-Sistema local en Python (FastAPI + Playwright) para mantener una sesión persistente en `https://app.prexpe.com.pe/`, extraer transacciones entrantes con su fecha/monto y validar pagos automáticamente vía panel web o API.
+Panel web + API para validar pagos de Prexpe. Los pagos llegan desde la **app Android** (`android_app/`), que lee las notificaciones de Prexpe del celular y las envía al panel.
 
-## Seguridad y Privacidad
-- **Sin contraseñas en texto plano:** No necesitas escribir ni guardar tu DNI/contraseña en archivos ni en el chat.
-- **Inicio de sesión manual único:** Al presionar **Abrir Prexpe / Iniciar Sesión**, se abre Chromium con un perfil persistente local (`browser_profile/`). Tú inicias sesión manualmente (incluyendo reCAPTCHA o validación si Prexpe la solicita).
-- **Sesión siempre activa:** El sistema nunca hace clic en "Cerrar sesión" ni borra cookies; mantiene un *keep-alive* periódico y sincroniza los movimientos automáticamente.
-- **Encriptación local (DPAPI):** `security.py` incluye cifrado nativo de Windows DPAPI vinculado a tu usuario de Windows por si deseas almacenar tokens o secretos locales.
+## Piezas
+- **Panel / API** (`app.py`, FastAPI): se despliega en Vercel. Login con PBKDF2, pedidos de 10 min (`/api/orders/...`), verificación (`/api/verify`), API Key + Secret con firma HMAC-SHA256.
+- **App Android** (`android_app/`): escucha notificaciones de Prexpe y las envía a `POST /api/integrations/push-notification`. El APK se compila con GitHub Actions (`Build Android APK`) y se publica en *Releases* como `prexpe-sync.apk`.
+- **Supabase**: tablas `bot_verif_*` (ejecutar `supabase_schema.sql`). Un workflow mantiene el proyecto activo (`keep_supabase_alive.yml`).
+- **Google Apps Script** (`google_apps_script/Code.gs`): copia transacciones y pedidos a Google Sheets; se conecta desde el panel.
+- **Worker con navegador** (`browser_session.py`, `Dockerfile`, `railway.toml`, `run.bat`): opcional, lee Prexpe con Playwright en una PC/servidor.
 
-## Inicio rápido
-1. Ejecuta `run.bat` (o `python app.py`).
-2. Se abrirá el panel en `http://127.0.0.1:8765`.
-3. Haz clic en **Abrir Prexpe / Iniciar Sesión** e ingresa a tu cuenta en la ventana de Chromium.
-4. Una vez dentro de tu cuenta, haz clic en **Sincronizar Ahora** (luego se sincronizará automáticamente cada 60 segundos).
+## Variables de entorno (Vercel / `.env`)
+`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `PREXPE_API_KEY`, `PREXPE_API_SECRET`, `PANEL_SESSION_SECRET`, `GOOGLE_APPS_SCRIPT_URL` y `GOOGLE_APPS_SCRIPT_TOKEN` (opcionales).
 
-## Uso de la API (`POST /api/verify`)
-```json
-{
-  "expected_amount": 50.00,
-  "currency": "PEN",
-  "order_id": "PED-1045",
-  "date_from": "2026-12-07",
-  "date_to": "2026-12-07"
-}
-```
-Si `order_id` se envía, la transacción encontrada queda marcada como usada para evitar validar dos pedidos con el mismo abono.
+## Firma de la API (HMAC)
+Headers: `X-API-KEY`, `X-TIMESTAMP` (ms), `X-SIGNATURE = HMAC_SHA256(secret, timestamp + METHOD + path + body)`.
+
+## Pruebas
+`python -m unittest test_verificador.py -v`

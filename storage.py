@@ -15,7 +15,6 @@ from cloud_sync import (
     sb_find_matching_transaction,
     sb_get_order,
     sb_get_panel_user,
-    sb_get_setting,
     sb_has_any_panel_user,
     sb_list_orders,
     sb_list_transactions,
@@ -495,12 +494,6 @@ def get_local_setting(key: str) -> str:
     with get_connection() as conn:
         row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
     return str(row["value"]) if row else ""
-
-
-def get_setting(key: str) -> str:
-    if is_supabase_enabled():
-        return sb_get_setting(key)
-    return get_local_setting(key)
 
 
 def set_setting(key: str, value: str) -> None:

@@ -6,7 +6,6 @@ import json
 import os
 import secrets
 import time
-from typing import Any
 
 from config import DATA_DIR, IS_VERCEL
 from security import load_encrypted_note, save_encrypted_note

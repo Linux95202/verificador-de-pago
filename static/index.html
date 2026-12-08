@@ -540,31 +540,6 @@
       }
     }
 
-    async function startBrowser() {
-      const btn = event && event.target ? event.target : null;
-      if (btn) { btn.disabled = true; btn.textContent = 'Abriendo Prexpe...'; }
-      try {
-        const res = await fetch('/api/session/start', { method: 'POST' });
-        const data = await res.json();
-        if (!res.ok) {
-          alert(data.detail || 'No se pudo abrir el navegador.');
-        } else {
-          document.getElementById('syncInfo').textContent =
-            'Navegador abierto en Prexpe. Revisa la ventana de Chromium (o barra de tareas) para iniciar sesión.';
-        }
-      } finally {
-        if (btn) { btn.disabled = false; btn.textContent = 'Abrir Prexpe / Iniciar Sesión'; }
-        await refreshAll();
-      }
-    }
-
-    async function syncNow() {
-      const res = await fetch('/api/sync', { method: 'POST' });
-      const data = await res.json();
-      if (!data.ok && data.error) alert(data.error);
-      await refreshAll();
-    }
-
     async function verifyPayment(e) {
       e.preventDefault();
       const body = {
@@ -639,10 +614,6 @@
       const panel = document.getElementById('tab-' + tabId);
       if (panel) panel.classList.add('active');
       if (btn) btn.classList.add('active');
-    }
-
-    function toggleChangePass() {
-      switchTab('seguridad', document.querySelector("[onclick*=\"'seguridad'\"]"));
     }
 
     async function changePanelPassword(e) {
