@@ -219,6 +219,10 @@ class PrexpeHttpSessionRequest(BaseModel):
     bearer_token: str = Field(default="", description="Bearer Token opcional")
 
 
+class PushTransactionsRequest(BaseModel):
+    items: list[dict[str, Any]] = Field(default_factory=list)
+
+
 @app.get("/")
 @app.get("/api/index")
 async def index() -> FileResponse:
@@ -564,6 +568,15 @@ async def api_prexpe_http_save_and_test(payload: PrexpeHttpSessionRequest) -> di
         if res["items"]:
             res["stats"] = upsert_transactions(res["items"])
     return res
+
+
+@app.post("/api/integrations/push-transactions", dependencies=[Depends(require_api_key)])
+async def api_push_transactions(payload: PushTransactionsRequest) -> dict[str, Any]:
+    """Recibe movimientos desde la extensión de Brave/Chrome y los guarda en Supabase."""
+    if not payload.items:
+        return {"ok": True, "inserted": 0, "existing": 0}
+    stats = upsert_transactions(payload.items)
+    return {"ok": True, **stats}
 
 
 @app.post("/api/integrations/prexpe-http/sync", dependencies=[Depends(require_panel_session)])

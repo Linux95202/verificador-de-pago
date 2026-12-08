@@ -318,6 +318,42 @@ class TestPrexpeVerificador(unittest.TestCase):
             self.assertTrue(res.json()["ok"])
             self.assertEqual(res.json()["stats"]["inserted"], 1)
 
+    def test_brave_extension_push_transactions_hmac(self) -> None:
+        import json
+        import time
+
+        pair = api_auth.generate_api_credentials()
+        client = TestClient(app)
+        body_str = json.dumps(
+            {
+                "items": [
+                    {
+                        "tx_date": "2026-12-07",
+                        "description": "Transferencia desde Brave",
+                        "amount": 35.00,
+                        "currency": "PEN",
+                        "direction": "IN",
+                    }
+                ]
+            }
+        )
+        ts = str(int(time.time() * 1000))
+        sig = api_auth.compute_hmac_signature(
+            pair["api_secret"], ts, "POST", "/api/integrations/push-transactions", body_str
+        )
+        res = client.post(
+            "/api/integrations/push-transactions",
+            content=body_str,
+            headers={
+                "Content-Type": "application/json",
+                "X-API-KEY": pair["api_key"],
+                "X-TIMESTAMP": ts,
+                "X-SIGNATURE": sig,
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["inserted"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

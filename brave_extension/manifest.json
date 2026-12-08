@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Prexpe Sync — Verificador de Pagos",
+  "version": "1.0.0",
+  "description": "Sincroniza automáticamente los movimientos de tu pestaña abierta de Prexpe hacia tu panel en Vercel/Supabase.",
+  "permissions": ["storage", "alarms", "tabs"],
+  "host_permissions": [
+    "https://app.prexpe.com.pe/*",
+    "https://*.vercel.app/*",
+    "http://127.0.0.1:8765/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Prexpe Sync"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://app.prexpe.com.pe/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
