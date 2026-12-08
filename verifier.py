@@ -125,13 +125,17 @@ def create_payment_order(
     )
 
 
-def confirm_payment_order(order_id: str, tolerance: float = DEFAULT_AMOUNT_TOLERANCE) -> dict[str, Any]:
+def confirm_payment_order(
+    order_id: str,
+    tolerance: float = 0.001,
+    silent_poll: bool = False,
+) -> dict[str, Any]:
     """
-    Ejecuta la validación del botón 'Ya pagué':
-    - Si ya fue aceptado antes, devuelve ACCEPTED.
-    - Si venció el plazo de 10 minutos, marca REJECTED/EXPIRED y notifica al webhook.
-    - Si coincide con un abono en Prexpe, marca ACCEPTED y notifica a la web y Apps Script.
-    - Si no coincide, devuelve REJECTED y notifica al webhook.
+    Valida un pedido contra los pagos recibidos:
+    - Coincidencia exacta al centavo (tolerance=0.001) para soportar micro-comisiones (+0.01..+0.20).
+    - Con silent_poll=True (usado por GET /api/orders/{id} cada 4-5s):
+      si el pago ya llegó lo aprueba en automático (ACCEPTED); si aún no llega,
+      mantiene PENDING sin ensuciar el historial ni rechazar antes de tiempo.
     """
     order = get_order(order_id)
     if not order:
@@ -167,7 +171,7 @@ def confirm_payment_order(order_id: str, tolerance: float = DEFAULT_AMOUNT_TOLER
             "status": "REJECTED",
             "reason": "EXPIRED",
             "verified": False,
-            "message": "Tiempo de pago expirado (10 minutos). Pago rechazado.",
+            "message": "Tiempo de pago expirado. Pago rechazado.",
             "order": updated,
             "webhook_sent": webhook_sent,
         }
@@ -177,6 +181,27 @@ def confirm_payment_order(order_id: str, tolerance: float = DEFAULT_AMOUNT_TOLER
     created_dt = datetime.fromisoformat(str(order["created_at"]).replace("Z", "+00:00"))
     date_from = (created_dt - timedelta(days=1)).strftime("%Y-%m-%d")
     date_to = (now + timedelta(days=1)).strftime("%Y-%m-%d")
+
+    if silent_poll:
+        match = find_matching_transaction(
+            expected_amount=float(order["amount"]),
+            currency=str(order["currency"]),
+            date_from=date_from,
+            date_to=date_to,
+            tolerance=tolerance,
+            allow_reused=False,
+        )
+        if not match:
+            return {
+                "ok": True,
+                "order_id": order_id,
+                "status": order.get("status", "PENDING"),
+                "verified": False,
+                "message": "Esperando confirmación del pago...",
+                "order": order,
+                "webhook_sent": False,
+            }
+
     res = verify_payment(
         expected_amount=float(order["amount"]),
         currency=str(order["currency"]),

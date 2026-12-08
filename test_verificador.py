@@ -144,6 +144,33 @@ class TestPrexpeVerificador(unittest.TestCase):
         self.assertEqual(conf2.json()["status"], "REJECTED")
         self.assertFalse(conf2.json()["verified"])
 
+        # 3. Auto-verificación silenciosa en GET /api/orders/{id} (con micro-comisión exacta)
+        c3 = client.post(
+            "/api/orders/create",
+            json={"amount": 50.13, "currency": "PEN", "customer_name": "Luis", "ttl_minutes": 5},
+        )
+        order3 = c3.json()["order"]["order_id"]
+        # Antes de llegar el pago: sigue PENDING sin rechazar
+        poll1 = client.get(f"/api/orders/{order3}")
+        self.assertEqual(poll1.status_code, 200)
+        self.assertEqual(poll1.json()["status"], "PENDING")
+        self.assertFalse(poll1.json()["verified"])
+
+        # Llega otro monto distinto (50.14): NO debe coincidir con 50.13
+        storage.upsert_transactions(
+            [{"tx_date": today, "description": "Otro cliente", "amount": 50.14, "currency": "PEN", "direction": "IN"}]
+        )
+        poll2 = client.get(f"/api/orders/{order3}")
+        self.assertEqual(poll2.json()["status"], "PENDING")
+
+        # Llega el monto exacto (50.13): se aprueba solo en automático
+        storage.upsert_transactions(
+            [{"tx_date": today, "description": "Luis pago", "amount": 50.13, "currency": "PEN", "direction": "IN"}]
+        )
+        poll3 = client.get(f"/api/orders/{order3}")
+        self.assertEqual(poll3.json()["status"], "ACCEPTED")
+        self.assertTrue(poll3.json()["verified"])
+
     def test_binance_style_hmac_auth(self) -> None:
         import json
         import time

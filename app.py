@@ -370,10 +370,11 @@ async def api_confirm_order(order_id: str) -> dict[str, Any]:
 
 @app.get("/api/orders/{order_id}", dependencies=[Depends(require_api_key)])
 async def api_get_order(order_id: str) -> dict[str, Any]:
-    order = get_order(order_id)
-    if not order:
-        raise HTTPException(status_code=404, detail="Pedido no encontrado.")
-    return {"ok": True, "order": order}
+    """Consulta rápida (polling cada 4-5s): auto-aprueba al instante si el pago ya llegó."""
+    try:
+        return confirm_payment_order(order_id, silent_poll=True)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado.") from exc
 
 
 @app.get("/api/orders", dependencies=[Depends(require_api_key)])
