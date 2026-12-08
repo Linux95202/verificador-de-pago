@@ -160,45 +160,46 @@ def upsert_transactions(items: list[dict[str, Any]]) -> dict[str, int]:
     if not normalized:
         return {"inserted": 0, "existing": 0}
 
+    if is_supabase_enabled():
+        res = sb_upsert_transactions(normalized)
+    else:
+        inserted = 0
+        existing = 0
+        now = _utc_now_iso()
+        with get_connection() as conn:
+            for item in normalized:
+                cur = conn.execute(
+                    """
+                    INSERT OR IGNORE INTO transactions (
+                        tx_hash, tx_date, tx_datetime_raw, description,
+                        amount, currency, direction, raw_text, source, first_seen_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        item["tx_hash"],
+                        item["tx_date"],
+                        item["tx_datetime_raw"],
+                        item["description"],
+                        item["amount"],
+                        item["currency"],
+                        item["direction"],
+                        item["raw_text"],
+                        item["source"],
+                        now,
+                    ),
+                )
+                if cur.rowcount > 0:
+                    inserted += 1
+                else:
+                    existing += 1
+        res = {"inserted": inserted, "existing": existing}
+
     if is_gas_enabled():
         try:
             push_to_google_apps_script(normalized)
         except Exception:
             pass
-
-    if is_supabase_enabled():
-        return sb_upsert_transactions(normalized)
-
-    inserted = 0
-    existing = 0
-    now = _utc_now_iso()
-    with get_connection() as conn:
-        for item in normalized:
-            cur = conn.execute(
-                """
-                INSERT OR IGNORE INTO transactions (
-                    tx_hash, tx_date, tx_datetime_raw, description,
-                    amount, currency, direction, raw_text, source, first_seen_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    item["tx_hash"],
-                    item["tx_date"],
-                    item["tx_datetime_raw"],
-                    item["description"],
-                    item["amount"],
-                    item["currency"],
-                    item["direction"],
-                    item["raw_text"],
-                    item["source"],
-                    now,
-                ),
-            )
-            if cur.rowcount > 0:
-                inserted += 1
-            else:
-                existing += 1
-    return {"inserted": inserted, "existing": existing}
+    return res
 
 
 def list_transactions(
@@ -404,6 +405,26 @@ def update_order_status(
     matched_tx_hash: str | None = None,
 ) -> dict[str, Any] | None:
     now = _utc_now_iso()
+    if is_supabase_enabled():
+        updated = sb_update_order(
+            order_id,
+            {"status": status, "matched_tx_hash": matched_tx_hash, "updated_at": now},
+        )
+    else:
+        with get_connection() as conn:
+            conn.execute(
+                """
+                UPDATE payment_orders
+                   SET status = ?, matched_tx_hash = COALESCE(?, matched_tx_hash), updated_at = ?
+                 WHERE order_id = ?
+                """,
+                (status, matched_tx_hash, now, order_id),
+            )
+            row = conn.execute(
+                "SELECT * FROM payment_orders WHERE order_id = ?", (order_id,)
+            ).fetchone()
+        updated = dict(row) if row else None
+
     if is_gas_enabled():
         try:
             notify_gas_event(
@@ -417,26 +438,7 @@ def update_order_status(
             )
         except Exception:
             pass
-
-    if is_supabase_enabled():
-        return sb_update_order(
-            order_id,
-            {"status": status, "matched_tx_hash": matched_tx_hash, "updated_at": now},
-        )
-
-    with get_connection() as conn:
-        conn.execute(
-            """
-            UPDATE payment_orders
-               SET status = ?, matched_tx_hash = COALESCE(?, matched_tx_hash), updated_at = ?
-             WHERE order_id = ?
-            """,
-            (status, matched_tx_hash, now, order_id),
-        )
-        row = conn.execute(
-            "SELECT * FROM payment_orders WHERE order_id = ?", (order_id,)
-        ).fetchone()
-    return dict(row) if row else None
+    return updated
 
 
 def list_orders(limit: int = 50) -> list[dict[str, Any]]:

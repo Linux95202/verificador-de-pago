@@ -133,7 +133,7 @@ class TestPrexpeVerificador(unittest.TestCase):
         self.assertEqual(conf1.json()["status"], "ACCEPTED")
         self.assertTrue(conf1.json()["verified"])
 
-        # 2. Crear pedido sin abono -> REJECTED
+        # 2. Crear pedido sin abono aún -> sigue PENDING (no rechaza antes de tiempo ni llena NOT_FOUND)
         c2 = client.post(
             "/api/orders/create",
             json={"amount": 250.00, "currency": "PEN", "customer_name": "Ana", "ttl_minutes": 10},
@@ -141,8 +141,19 @@ class TestPrexpeVerificador(unittest.TestCase):
         order2 = c2.json()["order"]["order_id"]
         conf2 = client.post(f"/api/orders/{order2}/confirm")
         self.assertEqual(conf2.status_code, 200)
-        self.assertEqual(conf2.json()["status"], "REJECTED")
+        self.assertEqual(conf2.json()["status"], "PENDING")
         self.assertFalse(conf2.json()["verified"])
+
+        # Si el tiempo del pedido ya venció -> entonces sí pasa a REJECTED (EXPIRED)
+        with storage.get_connection() as conn:
+            conn.execute(
+                "UPDATE payment_orders SET expires_at = ? WHERE order_id = ?",
+                ("2020-01-01T00:00:00+00:00", order2),
+            )
+        conf2_exp = client.post(f"/api/orders/{order2}/confirm")
+        self.assertEqual(conf2_exp.status_code, 200)
+        self.assertEqual(conf2_exp.json()["status"], "REJECTED")
+        self.assertFalse(conf2_exp.json()["verified"])
 
         # 3. Auto-verificación silenciosa en GET /api/orders/{id} (con micro-comisión exacta)
         c3 = client.post(

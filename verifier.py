@@ -155,27 +155,7 @@ def confirm_payment_order(
 
     now = datetime.now(timezone.utc)
     expires_dt = datetime.fromisoformat(str(order["expires_at"]).replace("Z", "+00:00"))
-    if now > expires_dt:
-        updated = update_order_status(order_id, "EXPIRED")
-        webhook_payload = {
-            "order_id": order_id,
-            "status": "REJECTED",
-            "reason": "EXPIRED",
-            "verified": False,
-            "amount": order["amount"],
-            "currency": order["currency"],
-        }
-        webhook_sent = send_webhook_notification(order.get("callback_url", ""), webhook_payload)
-        return {
-            "ok": False,
-            "order_id": order_id,
-            "status": "REJECTED",
-            "reason": "EXPIRED",
-            "verified": False,
-            "message": "Tiempo de pago expirado. Pago rechazado.",
-            "order": updated,
-            "webhook_sent": webhook_sent,
-        }
+    grace_expires_dt = expires_dt + timedelta(seconds=15)
 
     # Margen de ±1 día: las fechas de los pagos vienen en hora de Perú (UTC-5)
     # y los pedidos se guardan en UTC; sin margen, un pago de la noche no coincidiría.
@@ -183,7 +163,8 @@ def confirm_payment_order(
     date_from = (created_dt - timedelta(days=1)).strftime("%Y-%m-%d")
     date_to = (now + timedelta(days=1)).strftime("%Y-%m-%d")
 
-    if silent_poll:
+    # Siempre buscar primero si ya llegó el abono (incluso en polling o dentro de 15s de gracia).
+    if now <= grace_expires_dt:
         match = find_matching_transaction(
             expected_amount=float(order["amount"]),
             currency=str(order["currency"]),
@@ -192,54 +173,67 @@ def confirm_payment_order(
             tolerance=tolerance,
             allow_reused=False,
         )
-        if not match:
-            return {
-                "ok": True,
-                "order_id": order_id,
-                "status": order.get("status", "PENDING"),
-                "verified": False,
-                "message": "Esperando confirmación del pago...",
-                "order": order,
-                "webhook_sent": False,
-            }
+        if match:
+            res = verify_payment(
+                expected_amount=float(order["amount"]),
+                currency=str(order["currency"]),
+                order_id=order_id,
+                date_from=date_from,
+                date_to=date_to,
+                tolerance=tolerance,
+                claim_transaction=True,
+            )
+            if res["verified"]:
+                tx_hash = res["transaction"]["tx_hash"]
+                updated = update_order_status(order_id, "ACCEPTED", matched_tx_hash=tx_hash)
+                webhook_payload = {
+                    "order_id": order_id,
+                    "status": "ACCEPTED",
+                    "verified": True,
+                    "amount": order["amount"],
+                    "currency": order["currency"],
+                    "matched_tx_hash": tx_hash,
+                }
+                webhook_sent = send_webhook_notification(order.get("callback_url", ""), webhook_payload)
+                return {
+                    "ok": True,
+                    "order_id": order_id,
+                    "status": "ACCEPTED",
+                    "verified": True,
+                    "message": "Pago aceptado correctamente.",
+                    "transaction": res["transaction"],
+                    "order": updated,
+                    "webhook_sent": webhook_sent,
+                }
 
-    res = verify_payment(
-        expected_amount=float(order["amount"]),
-        currency=str(order["currency"]),
-        order_id=order_id,
-        date_from=date_from,
-        date_to=date_to,
-        tolerance=tolerance,
-        claim_transaction=True,
-    )
-
-    if res["verified"]:
-        tx_hash = res["transaction"]["tx_hash"]
-        updated = update_order_status(order_id, "ACCEPTED", matched_tx_hash=tx_hash)
-        webhook_payload = {
-            "order_id": order_id,
-            "status": "ACCEPTED",
-            "verified": True,
-            "amount": order["amount"],
-            "currency": order["currency"],
-            "matched_tx_hash": tx_hash,
-        }
-        webhook_sent = send_webhook_notification(order.get("callback_url", ""), webhook_payload)
+    # Mientras no venza el tiempo del pedido, NUNCA rechazar ni ensuciar el historial con NOT_FOUND.
+    if now <= expires_dt:
         return {
             "ok": True,
             "order_id": order_id,
-            "status": "ACCEPTED",
-            "verified": True,
-            "message": "Pago aceptado correctamente.",
-            "transaction": res["transaction"],
-            "order": updated,
-            "webhook_sent": webhook_sent,
+            "status": "PENDING",
+            "verified": False,
+            "message": "Esperando confirmación del pago...",
+            "order": order,
+            "webhook_sent": False,
         }
 
-    updated = update_order_status(order_id, "REJECTED")
+    # Tiempo vencido y no llegó el pago: marcar EXPIRED una sola vez.
+    if order.get("status") not in ("EXPIRED", "REJECTED"):
+        log_verification(
+            expected_amount=float(order["amount"]),
+            currency=str(order["currency"]),
+            status="NOT_FOUND",
+            order_id=order_id,
+            date_from=date_from,
+            date_to=date_to,
+            notes="Tiempo de pago expirado sin abono.",
+        )
+    updated = update_order_status(order_id, "EXPIRED")
     webhook_payload = {
         "order_id": order_id,
         "status": "REJECTED",
+        "reason": "EXPIRED",
         "verified": False,
         "amount": order["amount"],
         "currency": order["currency"],
@@ -249,8 +243,9 @@ def confirm_payment_order(
         "ok": False,
         "order_id": order_id,
         "status": "REJECTED",
+        "reason": "EXPIRED",
         "verified": False,
-        "message": "Pago rechazado: no se encontró el abono en Prexpe.",
+        "message": "Tiempo de pago expirado. Pago rechazado.",
         "order": updated,
         "webhook_sent": webhook_sent,
     }
@@ -260,7 +255,7 @@ def auto_confirm_pending_orders_for_tx(
     movement: dict[str, Any],
     tolerance: float = 0.001,
 ) -> list[str]:
-    """Al llegar un abono (IN), aprueba al instante cualquier pedido PENDING con el monto exacto."""
+    """Al llegar un abono (IN), aprueba al instante cualquier pedido activo con el monto exacto."""
     if str(movement.get("direction", "")).upper() != "IN":
         return []
     tx_amount = float(movement.get("amount") or 0)
@@ -268,9 +263,19 @@ def auto_confirm_pending_orders_for_tx(
     if tx_amount <= 0:
         return []
 
+    now = datetime.now(timezone.utc)
     confirmed: list[str] = []
     for order in list_orders(limit=50):
-        if str(order.get("status", "")).upper() != "PENDING":
+        st = str(order.get("status", "")).upper()
+        if st == "ACCEPTED":
+            continue
+        if st not in ("PENDING", "REJECTED"):
+            continue
+        try:
+            exp_dt = datetime.fromisoformat(str(order.get("expires_at", "")).replace("Z", "+00:00"))
+            if now > exp_dt + timedelta(seconds=15):
+                continue
+        except Exception:
             continue
         if str(order.get("currency", "PEN")).upper() != tx_currency:
             continue
