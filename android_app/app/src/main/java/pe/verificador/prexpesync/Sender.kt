@@ -23,9 +23,11 @@ object Sender {
         return try {
             val conn = URL(base + PATH).openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
-            conn.connectTimeout = 8_000
-            conn.readTimeout = 12_000
+            conn.connectTimeout = 5_000
+            conn.readTimeout = 8_000
+            conn.useCaches = false
             conn.doOutput = true
+            conn.setRequestProperty("Connection", "close")
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("X-MOBILE-TOKEN", token)
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }

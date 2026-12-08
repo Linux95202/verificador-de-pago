@@ -10,6 +10,7 @@ from storage import (
     create_order,
     find_matching_transaction,
     get_order,
+    list_orders,
     log_verification,
     mark_transaction_verified,
     update_order_status,
@@ -253,3 +254,33 @@ def confirm_payment_order(
         "order": updated,
         "webhook_sent": webhook_sent,
     }
+
+
+def auto_confirm_pending_orders_for_tx(
+    movement: dict[str, Any],
+    tolerance: float = 0.001,
+) -> list[str]:
+    """Al llegar un abono (IN), aprueba al instante cualquier pedido PENDING con el monto exacto."""
+    if str(movement.get("direction", "")).upper() != "IN":
+        return []
+    tx_amount = float(movement.get("amount") or 0)
+    tx_currency = str(movement.get("currency") or "PEN").upper()
+    if tx_amount <= 0:
+        return []
+
+    confirmed: list[str] = []
+    for order in list_orders(limit=50):
+        if str(order.get("status", "")).upper() != "PENDING":
+            continue
+        if str(order.get("currency", "PEN")).upper() != tx_currency:
+            continue
+        if abs(float(order.get("amount") or 0) - tx_amount) > tolerance:
+            continue
+        oid = str(order.get("order_id") or "")
+        if not oid:
+            continue
+        res = confirm_payment_order(oid, tolerance=tolerance, silent_poll=True)
+        if res.get("verified"):
+            confirmed.append(oid)
+            break
+    return confirmed

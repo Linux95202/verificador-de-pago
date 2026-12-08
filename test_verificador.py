@@ -329,6 +329,14 @@ class TestPrexpeVerificador(unittest.TestCase):
         self.assertEqual(n2.json()["inserted"], 0)
         self.assertEqual(len(storage.list_transactions(limit=10)), 1)
 
+        # Auto-confirmación instantánea al llegar notificación para un pedido PENDING
+        from verifier import create_payment_order
+        pending_ord = create_payment_order(15.18, "PEN", customer_name="Luis")
+        n3 = mob_post({"title": "Prexpe", "text": "Recibiste S/ 15.18 de LUIS", "posted_at_ms": 1796700090000})
+        self.assertEqual(n3.status_code, 200)
+        self.assertIn(pending_ord["order_id"], n3.json().get("auto_confirmed_orders", []))
+        self.assertEqual(storage.get_order(pending_ord["order_id"])["status"], "ACCEPTED")
+
         # No es un pago: responde 200 con parsed=False (la app no reintenta)
         junk = mob_post({"title": "Prexpe", "text": "Nueva promoción disponible"})
         self.assertEqual(junk.status_code, 200)

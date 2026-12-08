@@ -57,7 +57,12 @@ from storage import (
     upsert_panel_user,
     upsert_transactions,
 )
-from verifier import confirm_payment_order, create_payment_order, verify_payment
+from verifier import (
+    auto_confirm_pending_orders_for_tx,
+    confirm_payment_order,
+    create_payment_order,
+    verify_payment,
+)
 
 def _ensure_single_admin() -> None:
     """Asegura que exista únicamente el usuario admin inicial (sin registro público)."""
@@ -594,7 +599,19 @@ async def api_push_notification(payload: PushNotificationRequest) -> dict[str, A
     if payload.dry_run:
         return {"ok": True, "parsed": True, "saved": False, "dry_run": True, **summary}
     stats = upsert_transactions([movement])
-    return {"ok": True, "parsed": True, "saved": True, **summary, **stats}
+    auto_confirmed: list[str] = []
+    try:
+        auto_confirmed = auto_confirm_pending_orders_for_tx(movement)
+    except Exception:
+        auto_confirmed = []
+    return {
+        "ok": True,
+        "parsed": True,
+        "saved": True,
+        **summary,
+        **stats,
+        "auto_confirmed_orders": auto_confirmed,
+    }
 
 
 if __name__ == "__main__":

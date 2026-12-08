@@ -29,7 +29,6 @@ class MainActivity : Activity() {
     private lateinit var urlInput: EditText
     private lateinit var tokenInput: EditText
     private lateinit var providerSpinner: Spinner
-    private lateinit var filterInput: EditText
     private lateinit var statusPill: TextView
     private lateinit var queueView: TextView
     private lateinit var logView: TextView
@@ -205,7 +204,7 @@ class MainActivity : Activity() {
             addView(logView)
         })
         panelInicio.addView(card {
-            addView(label("Últimas Notificaciones Vistas", 14f, "#FFFFFF", bold = true))
+            addView(label("Últimas Alertas de Pago Detectadas", 14f, "#FFFFFF", bold = true))
             seenView = label("", 12f, "#8A8A8A")
             addView(seenView)
         })
@@ -220,7 +219,6 @@ class MainActivity : Activity() {
                 Store.get(this@MainActivity, "url", "https://verificador-de-pago.vercel.app")
             )
             tokenInput = field("mob_prexpe_...", Store.get(this@MainActivity, "mobile_token"), secret = true)
-            filterInput = field("Opcional (auto según medio elegido)", Store.get(this@MainActivity, "filter", ""))
 
             providerSpinner = Spinner(this@MainActivity).apply {
                 background = boxBg(Color.parseColor("#030303"), Color.parseColor("#2B2B2B"), 10)
@@ -264,8 +262,6 @@ class MainActivity : Activity() {
             addView(urlInput)
             addView(label("Token Móvil (pestaña App Móvil del panel)"))
             addView(tokenInput)
-            addView(label("Filtro personalizado (dejar vacío para automático)"))
-            addView(filterInput)
 
             addView(btn("Guardar y Probar Conexión", primary = true) { testConnection() })
         })
@@ -300,6 +296,9 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (listenerEnabled()) {
+            PrexpeNotificationService.ensureForeground(this)
+        }
         handler.post(ticker)
     }
 
@@ -313,7 +312,6 @@ class MainActivity : Activity() {
         Store.put(this, "provider", providerKeys[pos])
         Store.put(this, "url", urlInput.text.toString().trim())
         Store.put(this, "mobile_token", tokenInput.text.toString().trim())
-        Store.put(this, "filter", filterInput.text.toString().trim())
     }
 
     private fun listenerEnabled(): Boolean {
@@ -332,9 +330,9 @@ class MainActivity : Activity() {
             Color.parseColor(if (active) "#FFFFFF" else "#F59E0B"),
             99
         )
-        queueView.text = "Solo leyendo: $prov  •  Cola: ${Store.queueSize(this)}  •  0% CPU en reposo"
+        queueView.text = "2do plano 24/7 • Solo leyendo: $prov • Cola: ${Store.queueSize(this)}"
         logView.text = Store.get(this, "log").ifBlank { "Sin notificaciones de pago todavía." }
-        seenView.text = Store.get(this, "seen").ifBlank { "Aún no se ha visto ninguna notificación." }
+        seenView.text = Store.get(this, "seen").ifBlank { "Aún no ha llegado ninguna alerta de $prov." }
     }
 
     private fun testConnection() {
