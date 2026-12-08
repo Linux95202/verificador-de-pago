@@ -10,6 +10,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -26,8 +28,19 @@ jobs:
         working-directory: android_app
         run: gradle assembleDebug --no-daemon
 
+      - name: Rename APK
+        run: cp android_app/app/build/outputs/apk/debug/app-debug.apk prexpe-sync.apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: prexpe-sync-apk
-          path: android_app/app/build/outputs/apk/debug/app-debug.apk
+          path: prexpe-sync.apk
           retention-days: 90
+
+      # Publica el APK como Release con nombre fijo, para que el QR siempre apunte al más reciente
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: Prexpe Sync APK #${{ github.run_number }}
+          files: prexpe-sync.apk
