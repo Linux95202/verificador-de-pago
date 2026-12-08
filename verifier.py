@@ -172,14 +172,17 @@ def confirm_payment_order(order_id: str, tolerance: float = DEFAULT_AMOUNT_TOLER
             "webhook_sent": webhook_sent,
         }
 
-    created_date = str(order["created_at"])[:10]
-    today_date = now.strftime("%Y-%m-%d")
+    # Margen de ±1 día: las fechas de los pagos vienen en hora de Perú (UTC-5)
+    # y los pedidos se guardan en UTC; sin margen, un pago de la noche no coincidiría.
+    created_dt = datetime.fromisoformat(str(order["created_at"]).replace("Z", "+00:00"))
+    date_from = (created_dt - timedelta(days=1)).strftime("%Y-%m-%d")
+    date_to = (now + timedelta(days=1)).strftime("%Y-%m-%d")
     res = verify_payment(
         expected_amount=float(order["amount"]),
         currency=str(order["currency"]),
         order_id=order_id,
-        date_from=min(created_date, today_date),
-        date_to=max(created_date, today_date),
+        date_from=date_from,
+        date_to=date_to,
         tolerance=tolerance,
         claim_transaction=True,
     )

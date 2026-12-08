@@ -265,6 +265,71 @@ class TestPrexpeVerificador(unittest.TestCase):
         self.assertEqual(st.status_code, 200)
         self.assertTrue(st.json()["configured"])
 
+    def test_notification_parser(self) -> None:
+        from notif_parser import parse_notification
+
+        mov, _ = parse_notification("Prexpe", "Recibiste S/ 1,250.50 de JUAN PEREZ", 1796700000000, "pe.prexpe.app")
+        self.assertEqual((mov["amount"], mov["currency"], mov["direction"]), (1250.50, "PEN", "IN"))
+        mov, _ = parse_notification("Prexpe", "Enviaste S/ 20.00 a MARIA", 1796700000000)
+        self.assertEqual(mov["direction"], "OUT")
+        mov, _ = parse_notification("Prexpe", "Te transfirieron US$ 15 desde el exterior", 1796700000000)
+        self.assertEqual((mov["amount"], mov["currency"]), (15.0, "USD"))
+        mov, _ = parse_notification("Prexpe", "Abono de 50,00 soles en tu cuenta", 1796700000000)
+        self.assertEqual((mov["amount"], mov["direction"]), (50.0, "IN"))
+        # Sin monto / sin dirección: se ignoran con motivo
+        self.assertIsNone(parse_notification("Prexpe", "Bienvenido a Prexpe", 1)[0])
+        self.assertIsNone(parse_notification("Prexpe", "Tu saldo es S/ 30.00", 1)[0])
+        # Re-publicación de la misma notificación dentro de 5 min => mismo hash
+        a, _ = parse_notification("P", "Recibiste S/ 9.00", 1796700000000)
+        b, _ = parse_notification("P", "Recibiste S/ 9.00", 1796700060000)
+        self.assertEqual(a["tx_hash"], b["tx_hash"])
+
+    def test_android_push_notification_endpoint(self) -> None:
+        import json
+        import time
+
+        pair = api_auth.generate_api_credentials()
+        client = TestClient(app)
+        path = "/api/integrations/push-notification"
+
+        def signed_post(payload: dict, key: str | None = None, secret: str | None = None):
+            body = json.dumps(payload)
+            ts = str(int(time.time() * 1000))
+            sig = api_auth.compute_hmac_signature(secret or pair["api_secret"], ts, "POST", path, body)
+            return client.post(
+                path,
+                content=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-API-KEY": key or pair["api_key"],
+                    "X-TIMESTAMP": ts,
+                    "X-SIGNATURE": sig,
+                },
+            )
+
+        # Prueba (dry_run): interpreta pero no guarda
+        dry = signed_post({"title": "Prexpe", "text": "Recibiste S/ 77.00", "dry_run": True})
+        self.assertEqual(dry.status_code, 200)
+        self.assertTrue(dry.json()["parsed"])
+        self.assertFalse(dry.json()["saved"])
+        self.assertEqual(storage.list_transactions(limit=10), [])
+
+        # Notificación real: se guarda una vez aunque se envíe dos veces
+        n1 = signed_post({"title": "Prexpe", "text": "Recibiste S/ 77.00 de ANA", "posted_at_ms": 1796700000000})
+        n2 = signed_post({"title": "Prexpe", "text": "Recibiste S/ 77.00 de ANA", "posted_at_ms": 1796700030000})
+        self.assertEqual(n1.json()["inserted"], 1)
+        self.assertEqual(n2.json()["inserted"], 0)
+        self.assertEqual(len(storage.list_transactions(limit=10)), 1)
+
+        # No es un pago: responde 200 con parsed=False (la app no reintenta)
+        junk = signed_post({"title": "Prexpe", "text": "Nueva promoción disponible"})
+        self.assertEqual(junk.status_code, 200)
+        self.assertFalse(junk.json()["parsed"])
+
+        # Firma/clave inválidas => 401
+        self.assertEqual(signed_post({"text": "Recibiste S/ 1.00"}, secret="sk_incorrecto").status_code, 401)
+        self.assertEqual(client.post(path, json={"text": "Recibiste S/ 1.00"}).status_code, 401)
+
     def test_security_headers_and_unauthenticated_blocks(self) -> None:
         client = TestClient(app)
         # Rutas privadas deben rechazar acceso sin sesión del panel

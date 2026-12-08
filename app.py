@@ -43,6 +43,7 @@ from panel_auth import (
     verify_session_token,
 )
 from security import save_encrypted_note
+from notif_parser import parse_notification
 from storage import (
     get_order,
     get_panel_user,
@@ -221,6 +222,14 @@ class PrexpeHttpSessionRequest(BaseModel):
 
 class PushTransactionsRequest(BaseModel):
     items: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class PushNotificationRequest(BaseModel):
+    package: str = Field(default="", max_length=200)
+    title: str = Field(default="", max_length=500)
+    text: str = Field(default="", max_length=2000)
+    posted_at_ms: int = Field(default=0, ge=0)
+    dry_run: bool = Field(default=False, description="Solo probar el parser/conexión sin guardar")
 
 
 @app.get("/")
@@ -591,6 +600,26 @@ async def api_push_transactions(payload: PushTransactionsRequest) -> dict[str, A
         return {"ok": True, "inserted": 0, "existing": 0}
     stats = upsert_transactions(payload.items)
     return {"ok": True, **stats}
+
+
+@app.post("/api/integrations/push-notification", dependencies=[Depends(require_api_key)])
+async def api_push_notification(payload: PushNotificationRequest) -> dict[str, Any]:
+    """Recibe una notificación de Prexpe desde la app Android, la interpreta y guarda el pago."""
+    movement, reason = parse_notification(
+        payload.title, payload.text, payload.posted_at_ms, payload.package
+    )
+    if movement is None:
+        return {"ok": True, "parsed": False, "saved": False, "reason": reason}
+    summary = {
+        "amount": movement["amount"],
+        "currency": movement["currency"],
+        "direction": movement["direction"],
+        "tx_date": movement["tx_date"],
+    }
+    if payload.dry_run:
+        return {"ok": True, "parsed": True, "saved": False, "dry_run": True, **summary}
+    stats = upsert_transactions([movement])
+    return {"ok": True, "parsed": True, "saved": True, **summary, **stats}
 
 
 @app.post("/api/integrations/prexpe-http/sync", dependencies=[Depends(require_panel_session)])
