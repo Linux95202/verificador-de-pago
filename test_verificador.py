@@ -303,6 +303,12 @@ class TestPrexpeVerificador(unittest.TestCase):
         self.assertEqual(mob_post({"text": "Recibiste S/ 1.00"}, tok="mob_invalido").status_code, 401)
         self.assertEqual(client.post(path, json={"text": "Recibiste S/ 1.00"}).status_code, 401)
 
+        # Verifica que get_setting también funcione cuando Supabase está activo
+        with patch("storage.is_supabase_enabled", return_value=True), patch(
+            "storage.sb_get_setting", return_value="mob_sb_123"
+        ):
+            self.assertEqual(storage.get_setting("mobile_ingest_token"), "mob_sb_123")
+
     def test_security_headers_and_unauthenticated_blocks(self) -> None:
         client = TestClient(app)
         # Rutas privadas deben rechazar acceso sin sesión del panel

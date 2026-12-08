@@ -15,6 +15,7 @@ from cloud_sync import (
     sb_find_matching_transaction,
     sb_get_order,
     sb_get_panel_user,
+    sb_get_setting,
     sb_has_any_panel_user,
     sb_list_orders,
     sb_list_transactions,
