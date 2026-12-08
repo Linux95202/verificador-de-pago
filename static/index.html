@@ -299,6 +299,7 @@
         </div>
         <div class="actions">
           <span id="apiKeyBadge" class="badge DISCONNECTED">Sin API Key</span>
+          <button type="button" class="secondary" onclick="revealApiKeys()">Ver / Ocultar</button>
           <button onclick="generateApiKeys()">Generar API Key y Secret</button>
           <button class="secondary" onclick="revokeApiKeys()">Revocar</button>
         </div>
@@ -442,6 +443,38 @@
       box.textContent = res.ok
         ? `Sincronizado a Google Sheets: ${data.transactions_sent} transacciones y ${data.orders_synced} pedidos.`
         : (data.detail || 'No se pudo sincronizar.');
+    }
+
+    async function revealApiKeys() {
+      const box = document.getElementById('apiKeysResult');
+      if (box.style.display === 'block' && box.dataset.revealed === '1') {
+        box.style.display = 'none';
+        box.dataset.revealed = '0';
+        return;
+      }
+      const res = await fetch('/api/keys/reveal');
+      const data = await res.json();
+      if (!res.ok) {
+        box.className = 'result-box fail';
+        box.style.display = 'block';
+        box.dataset.revealed = '0';
+        box.textContent = data.detail || 'No hay credenciales activas.';
+        return;
+      }
+      box.className = 'result-box ok';
+      box.style.display = 'block';
+      box.dataset.revealed = '1';
+      box.innerHTML = `
+        <strong>Credenciales Activas:</strong><br/>
+        API Key: <code id="visApiKey">${escapeHtml(data.api_key)}</code>
+        <button type="button" class="secondary" style="padding:3px 8px; font-size:0.75rem; margin-left:6px;" onclick="copyText('${escapeHtml(data.api_key)}')">Copiar</button><br/>
+        API Secret: <code id="visApiSecret">${escapeHtml(data.api_secret)}</code>
+        <button type="button" class="secondary" style="padding:3px 8px; font-size:0.75rem; margin-left:6px;" onclick="copyText('${escapeHtml(data.api_secret)}')">Copiar</button>
+      `;
+    }
+
+    function copyText(txt) {
+      if (navigator.clipboard) navigator.clipboard.writeText(txt);
     }
 
     async function generateApiKeys() {

@@ -463,6 +463,20 @@ async def api_keys_status() -> dict[str, Any]:
     }
 
 
+@app.get("/api/keys/reveal", dependencies=[Depends(require_panel_session)])
+async def api_keys_reveal() -> dict[str, Any]:
+    """Devuelve API Key y API Secret completos únicamente al administrador autenticado."""
+    creds = get_active_credentials()
+    if not creds:
+        raise HTTPException(status_code=404, detail="No hay credenciales generadas.")
+    return {
+        "ok": True,
+        "api_key": creds["api_key"],
+        "api_secret": creds["api_secret"],
+        "source": creds["source"],
+    }
+
+
 @app.post("/api/keys/generate", dependencies=[Depends(require_panel_session)])
 async def api_keys_generate() -> dict[str, Any]:
     """Genera un nuevo par API Key + API Secret estilo Binance (cifrado con DPAPI en local)."""

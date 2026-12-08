@@ -269,6 +269,7 @@ class TestPrexpeVerificador(unittest.TestCase):
         client = TestClient(app)
         # Rutas privadas deben rechazar acceso sin sesión del panel
         self.assertEqual(client.get("/api/keys/status").status_code, 401)
+        self.assertEqual(client.get("/api/keys/reveal").status_code, 401)
         self.assertEqual(client.post("/api/keys/generate").status_code, 401)
         self.assertEqual(client.get("/api/integrations/gas").status_code, 401)
         self.assertEqual(
