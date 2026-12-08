@@ -1,6 +1,9 @@
 """API FastAPI y servidor del panel web para verificación de pagos Prexpe."""
 
+import hashlib
+import hmac
 import os
+import secrets
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -42,6 +45,7 @@ from panel_auth import (
 from storage import (
     get_order,
     get_panel_user,
+    get_setting,
     has_any_panel_user,
     init_db,
     list_orders,
@@ -481,7 +485,51 @@ async def api_gas_sync_all() -> dict[str, Any]:
     }
 
 
-@app.post("/api/integrations/push-notification", dependencies=[Depends(require_api_key)])
+async def require_mobile_token(
+    request: Request,
+    x_mobile_token: str | None = Header(default=None),
+) -> None:
+    """Autentica únicamente la app Android con su propio token dedicado (separado del API Key web)."""
+    if verify_session_token(request.cookies.get(COOKIE_NAME)):
+        return
+    expected = (os.getenv("MOBILE_INGEST_TOKEN", "") or get_setting("mobile_ingest_token")).strip()
+    if not expected or not x_mobile_token:
+        raise HTTPException(status_code=401, detail="X-MOBILE-TOKEN inválido o faltante.")
+    if not hmac.compare_digest(x_mobile_token.strip(), expected):
+        raise HTTPException(status_code=401, detail="X-MOBILE-TOKEN inválido.")
+
+
+@app.get("/api/mobile-token/status", dependencies=[Depends(require_panel_session)])
+async def mobile_token_status() -> dict[str, Any]:
+    tok = (os.getenv("MOBILE_INGEST_TOKEN", "") or get_setting("mobile_ingest_token")).strip()
+    if not tok:
+        return {"configured": False, "masked": None}
+    masked = f"{tok[:10]}...{tok[-4:]}" if len(tok) > 16 else "****"
+    return {"configured": True, "masked": masked}
+
+
+@app.get("/api/mobile-token/reveal", dependencies=[Depends(require_panel_session)])
+async def mobile_token_reveal() -> dict[str, Any]:
+    tok = (os.getenv("MOBILE_INGEST_TOKEN", "") or get_setting("mobile_ingest_token")).strip()
+    if not tok:
+        raise HTTPException(status_code=404, detail="No hay token móvil generado.")
+    return {"ok": True, "token": tok}
+
+
+@app.post("/api/mobile-token/generate", dependencies=[Depends(require_panel_session)])
+async def mobile_token_generate() -> dict[str, Any]:
+    tok = f"mob_prexpe_{secrets.token_hex(20)}"
+    set_setting("mobile_ingest_token", tok)
+    return {"ok": True, "token": tok}
+
+
+@app.delete("/api/mobile-token", dependencies=[Depends(require_panel_session)])
+async def mobile_token_revoke() -> dict[str, Any]:
+    set_setting("mobile_ingest_token", "")
+    return {"ok": True}
+
+
+@app.post("/api/integrations/push-notification", dependencies=[Depends(require_mobile_token)])
 async def api_push_notification(payload: PushNotificationRequest) -> dict[str, Any]:
     """Recibe una notificación de Prexpe desde la app Android, la interpreta y guarda el pago."""
     movement, reason = parse_notification(

@@ -260,49 +260,45 @@ class TestPrexpeVerificador(unittest.TestCase):
         self.assertEqual(a["tx_hash"], b["tx_hash"])
 
     def test_android_push_notification_endpoint(self) -> None:
-        import json
-        import time
-
-        pair = api_auth.generate_api_credentials()
         client = TestClient(app)
         path = "/api/integrations/push-notification"
 
-        def signed_post(payload: dict, key: str | None = None, secret: str | None = None):
-            body = json.dumps(payload)
-            ts = str(int(time.time() * 1000))
-            sig = api_auth.compute_hmac_signature(secret or pair["api_secret"], ts, "POST", path, body)
+        # Generar Token Móvil dedicado autenticado como admin
+        client.post("/api/auth/login", json={"username": "admin", "password": "admin2027"})
+        tok_res = client.post("/api/mobile-token/generate")
+        self.assertEqual(tok_res.status_code, 200)
+        mob_token = tok_res.json()["token"]
+        self.assertTrue(mob_token.startswith("mob_prexpe_"))
+        client.post("/api/auth/logout")
+
+        def mob_post(payload: dict, tok: str | None = None):
             return client.post(
                 path,
-                content=body,
-                headers={
-                    "Content-Type": "application/json",
-                    "X-API-KEY": key or pair["api_key"],
-                    "X-TIMESTAMP": ts,
-                    "X-SIGNATURE": sig,
-                },
+                json=payload,
+                headers={"X-MOBILE-TOKEN": tok or mob_token},
             )
 
         # Prueba (dry_run): interpreta pero no guarda
-        dry = signed_post({"title": "Prexpe", "text": "Recibiste S/ 77.00", "dry_run": True})
+        dry = mob_post({"title": "Prexpe", "text": "Recibiste S/ 77.00", "dry_run": True})
         self.assertEqual(dry.status_code, 200)
         self.assertTrue(dry.json()["parsed"])
         self.assertFalse(dry.json()["saved"])
         self.assertEqual(storage.list_transactions(limit=10), [])
 
         # Notificación real: se guarda una vez aunque se envíe dos veces
-        n1 = signed_post({"title": "Prexpe", "text": "Recibiste S/ 77.00 de ANA", "posted_at_ms": 1796700000000})
-        n2 = signed_post({"title": "Prexpe", "text": "Recibiste S/ 77.00 de ANA", "posted_at_ms": 1796700030000})
+        n1 = mob_post({"title": "Prexpe", "text": "Recibiste S/ 77.00 de ANA", "posted_at_ms": 1796700000000})
+        n2 = mob_post({"title": "Prexpe", "text": "Recibiste S/ 77.00 de ANA", "posted_at_ms": 1796700030000})
         self.assertEqual(n1.json()["inserted"], 1)
         self.assertEqual(n2.json()["inserted"], 0)
         self.assertEqual(len(storage.list_transactions(limit=10)), 1)
 
         # No es un pago: responde 200 con parsed=False (la app no reintenta)
-        junk = signed_post({"title": "Prexpe", "text": "Nueva promoción disponible"})
+        junk = mob_post({"title": "Prexpe", "text": "Nueva promoción disponible"})
         self.assertEqual(junk.status_code, 200)
         self.assertFalse(junk.json()["parsed"])
 
-        # Firma/clave inválidas => 401
-        self.assertEqual(signed_post({"text": "Recibiste S/ 1.00"}, secret="sk_incorrecto").status_code, 401)
+        # Token inválido o faltante => 401
+        self.assertEqual(mob_post({"text": "Recibiste S/ 1.00"}, tok="mob_invalido").status_code, 401)
         self.assertEqual(client.post(path, json={"text": "Recibiste S/ 1.00"}).status_code, 401)
 
     def test_security_headers_and_unauthenticated_blocks(self) -> None:

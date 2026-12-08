@@ -3,36 +3,61 @@ package pe.verificador.prexpesync
 import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import org.json.JSONObject
 import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.TimeUnit
 
+/**
+ * Servicio ultra-ligero (0% CPU en reposo):
+ * - No usa timers ni polling en segundo plano.
+ * - Solo despierta al recibir una notificación o cuando vuelve el internet (si hay cola).
+ */
 class PrexpeNotificationService : NotificationListenerService() {
 
-    private var flusher: ScheduledExecutorService? = null
     private val io = Executors.newSingleThreadExecutor()
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onListenerConnected() {
-        Store.log(this, "Servicio conectado y escuchando")
-        flusher?.shutdownNow()
-        val ctx = applicationContext
-        flusher = Executors.newSingleThreadScheduledExecutor().also {
-            it.scheduleWithFixedDelay({ flushQueue(ctx) }, 30, 60, TimeUnit.SECONDS)
-        }
+        Store.log(this, "Servicio activo en segundo plano (modo ahorro batería)")
+        registerNetworkFlush()
     }
 
     override fun onListenerDisconnected() {
-        Store.log(this, "Servicio desconectado, reconectando...")
-        flusher?.shutdownNow()
+        Store.log(this, "Servicio desconectado, solicitando reconexión...")
+        unregisterNetworkFlush()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            NotificationListenerService.requestRebind(
-                ComponentName(this, PrexpeNotificationService::class.java)
-            )
+            requestRebind(ComponentName(this, PrexpeNotificationService::class.java))
         }
+    }
+
+    private fun registerNetworkFlush() {
+        if (netCallback != null) return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val ctx = applicationContext
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (Store.queueSize(ctx) > 0) {
+                    io.execute { flushQueue(ctx) }
+                }
+            }
+        }
+        try {
+            cm.registerDefaultNetworkCallback(cb)
+            netCallback = cb
+        } catch (_: Exception) {}
+    }
+
+    private fun unregisterNetworkFlush() {
+        val cb = netCallback ?: return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        try {
+            cm.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {}
+        netCallback = null
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -73,7 +98,7 @@ class PrexpeNotificationService : NotificationListenerService() {
     }
 
     override fun onDestroy() {
-        flusher?.shutdownNow()
+        unregisterNetworkFlush()
         io.shutdown()
         super.onDestroy()
     }
@@ -89,7 +114,7 @@ class PrexpeNotificationService : NotificationListenerService() {
                 r.permanent -> Store.log(ctx, "ERROR rechazado: ${r.message}")
                 else -> {
                     Store.enqueue(ctx, payload)
-                    Store.log(ctx, "EN COLA (se reintenta solo): ${r.message}")
+                    Store.log(ctx, "EN COLA (se enviará al volver red): ${r.message}")
                 }
             }
         }

@@ -496,6 +496,12 @@ def get_local_setting(key: str) -> str:
     return str(row["value"]) if row else ""
 
 
+def get_setting(key: str) -> str:
+    if is_supabase_enabled():
+        return sb_get_setting(key)
+    return get_local_setting(key)
+
+
 def set_setting(key: str, value: str) -> None:
     if is_supabase_enabled():
         sb_set_setting(key, value)

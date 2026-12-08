@@ -157,14 +157,23 @@
 
     <section class="tab-panel" id="tab-apk">
       <div class="card">
-        <h2>App Android — Prexpe Sync (APK)</h2>
-        <div class="sub" style="margin-bottom:14px;">
-          La app lee las notificaciones de Prexpe en tu celular Android y envía cada pago al instante a <code>POST /api/integrations/push-notification</code> firmado con HMAC-SHA256.
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+          <div>
+            <h2 style="margin:0;">App Android — Prexpe Sync (APK)</h2>
+            <div class="sub">Token exclusivo para tu celular (separado de tu <code>API Key</code> / <code>API Secret</code> de las páginas web).</div>
+          </div>
+          <div class="actions">
+            <span id="mobileTokBadge" class="badge NEEDS_LOGIN">Sin Token</span>
+            <button type="button" class="secondary" onclick="revealMobileToken()">Ver / Ocultar</button>
+            <button type="button" onclick="generateMobileToken()">Generar Token Móvil</button>
+            <button type="button" class="secondary" onclick="revokeMobileToken()">Revocar</button>
+          </div>
         </div>
-        <div style="display:grid; gap:10px; font-size:0.9rem; color:#d4d4d4;">
-          <div>1. Descarga e instala el APK desde <strong>GitHub &rarr; Releases</strong> (<code>prexpe-sync.apk</code>).</div>
-          <div>2. En la pestaña <strong>API y Google Script</strong>, haz clic en <strong>Ver / Ocultar</strong> para copiar tu <code>API Key</code> y <code>API Secret</code>.</div>
-          <div>3. En la app Android pega la URL de Vercel, tu <code>API Key</code> y <code>API Secret</code>, activa el acceso a notificaciones y quita la restricción de batería.</div>
+        <div id="mobileTokResult" class="result-box" style="word-break:break-all;"></div>
+        <div style="display:grid; gap:8px; font-size:0.9rem; color:#d4d4d4; margin-top:14px;">
+          <div>1. Descarga e instala <code>prexpe-sync.apk</code> desde <strong>GitHub &rarr; Releases</strong> o el QR.</div>
+          <div>2. Pega en la app la URL de tu panel (<code>https://verificador-de-pago.vercel.app</code>) y este <strong>Token Móvil</strong>.</div>
+          <div>3. Activa el permiso de notificaciones y quita la restricción de batería para trabajo 24/7 en segundo plano.</div>
         </div>
       </div>
     </section>
@@ -328,13 +337,14 @@
       if (isRefreshing || document.visibilityState === 'hidden') return;
       isRefreshing = true;
       try {
-        const [hRes, txRes, vRes, oRes, kRes, gRes] = await Promise.all([
+        const [hRes, txRes, vRes, oRes, kRes, gRes, mRes] = await Promise.all([
           fetch('/api/health'),
           fetch('/api/transactions?limit=50'),
           fetch('/api/verifications?limit=15'),
           fetch('/api/orders?limit=20'),
           fetch('/api/keys/status'),
-          fetch('/api/integrations/gas')
+          fetch('/api/integrations/gas'),
+          fetch('/api/mobile-token/status')
         ]);
         if (!hRes.ok) return;
       const health = await hRes.json();
@@ -386,6 +396,11 @@
       const gBadge = document.getElementById('gasBadge');
       gBadge.className = 'badge ' + (gData.configured ? 'ACTIVE' : 'NEEDS_LOGIN');
       gBadge.textContent = gData.configured ? 'Conectado a Google Sheets' : 'Sin configurar';
+
+      const mData = await mRes.json();
+      const mBadge = document.getElementById('mobileTokBadge');
+      mBadge.className = 'badge ' + (mData.configured ? 'ACTIVE' : 'NEEDS_LOGIN');
+      mBadge.textContent = mData.configured ? `Activo (${mData.masked})` : 'Sin Token';
       } catch (_e) {
       } finally {
         isRefreshing = false;
@@ -427,6 +442,55 @@
       box.textContent = res.ok
         ? `Sincronizado a Google Sheets: ${data.transactions_sent} transacciones y ${data.orders_synced} pedidos.`
         : (data.detail || 'No se pudo sincronizar.');
+    }
+
+    async function revealMobileToken() {
+      const box = document.getElementById('mobileTokResult');
+      if (box.style.display === 'block' && box.dataset.revealed === '1') {
+        box.style.display = 'none';
+        box.dataset.revealed = '0';
+        return;
+      }
+      const res = await fetch('/api/mobile-token/reveal');
+      const data = await res.json();
+      if (!res.ok) {
+        box.className = 'result-box fail';
+        box.style.display = 'block';
+        box.dataset.revealed = '0';
+        box.textContent = data.detail || 'No hay token móvil activo.';
+        return;
+      }
+      box.className = 'result-box ok';
+      box.style.display = 'block';
+      box.dataset.revealed = '1';
+      box.innerHTML = `
+        <strong>Token Móvil (para Prexpe Sync APK):</strong><br/>
+        <code>${escapeHtml(data.token)}</code>
+        <button type="button" class="secondary" style="padding:3px 8px; font-size:0.75rem; margin-left:6px;" onclick="copyText('${escapeHtml(data.token)}')">Copiar</button>
+      `;
+    }
+
+    async function generateMobileToken() {
+      const res = await fetch('/api/mobile-token/generate', { method: 'POST' });
+      const data = await res.json();
+      const box = document.getElementById('mobileTokResult');
+      box.className = 'result-box ok';
+      box.style.display = 'block';
+      box.dataset.revealed = '1';
+      box.innerHTML = `
+        <strong>Nuevo Token Móvil generado:</strong><br/>
+        <code>${escapeHtml(data.token)}</code>
+        <button type="button" class="secondary" style="padding:3px 8px; font-size:0.75rem; margin-left:6px;" onclick="copyText('${escapeHtml(data.token)}')">Copiar</button>
+      `;
+      await refreshAll();
+    }
+
+    async function revokeMobileToken() {
+      await fetch('/api/mobile-token', { method: 'DELETE' });
+      const box = document.getElementById('mobileTokResult');
+      box.className = 'result-box';
+      box.style.display = 'none';
+      await refreshAll();
     }
 
     async function revealApiKeys() {

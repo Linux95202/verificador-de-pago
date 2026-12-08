@@ -3,11 +3,14 @@ package pe.verificador.prexpesync
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
+import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -19,10 +22,10 @@ import org.json.JSONObject
 class MainActivity : Activity() {
 
     private lateinit var urlInput: EditText
-    private lateinit var keyInput: EditText
-    private lateinit var secretInput: EditText
+    private lateinit var tokenInput: EditText
     private lateinit var filterInput: EditText
-    private lateinit var statusView: TextView
+    private lateinit var statusPill: TextView
+    private lateinit var queueView: TextView
     private lateinit var logView: TextView
     private lateinit var seenView: TextView
 
@@ -30,38 +33,74 @@ class MainActivity : Activity() {
     private val ticker = object : Runnable {
         override fun run() {
             refresh()
-            handler.postDelayed(this, 3000)
+            handler.postDelayed(this, 5000)
         }
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    private fun label(text: String, size: Float = 13f, color: Int = Color.LTGRAY) =
+    private fun boxBg(fill: Int, stroke: Int, radiusDp: Int = 14) = GradientDrawable().apply {
+        setColor(fill)
+        setStroke(dp(1), stroke)
+        cornerRadius = dp(radiusDp).toFloat()
+    }
+
+    private fun card(content: LinearLayout.() -> Unit): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = boxBg(Color.parseColor("#0D0D0D"), Color.parseColor("#242424"), 16)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(14) }
+            content()
+        }
+    }
+
+    private fun label(text: String, size: Float = 12f, color: String = "#9A9A9A", bold: Boolean = false) =
         TextView(this).apply {
             this.text = text
             textSize = size
-            setTextColor(color)
-            setPadding(0, dp(10), 0, dp(4))
+            setTextColor(Color.parseColor(color))
+            if (bold) setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(6), 0, dp(4))
         }
 
-    private fun field(hint: String, value: String, password: Boolean = false) =
+    private fun field(hint: String, value: String, secret: Boolean = false) =
         EditText(this).apply {
             this.hint = hint
             setText(value)
             setSingleLine()
+            textSize = 14f
             setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
-            inputType = if (password) {
+            setHintTextColor(Color.parseColor("#5C5C5C"))
+            background = boxBg(Color.parseColor("#030303"), Color.parseColor("#2B2B2B"), 10)
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            inputType = if (secret) {
                 InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             } else {
                 InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             }
         }
 
-    private fun button(text: String, onClick: () -> Unit) =
+    private fun btn(text: String, primary: Boolean = true, onClick: () -> Unit) =
         Button(this).apply {
             this.text = text
             isAllCaps = false
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(if (primary) Color.BLACK else Color.WHITE)
+            background = boxBg(
+                Color.parseColor(if (primary) "#FFFFFF" else "#171717"),
+                Color.parseColor(if (primary) "#FFFFFF" else "#2F2F2F"),
+                10
+            )
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
             setOnClickListener { onClick() }
         }
 
@@ -70,52 +109,80 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(24), dp(16), dp(24))
+            setPadding(dp(16), dp(28), dp(16), dp(28))
             setBackgroundColor(Color.BLACK)
         }
 
-        root.addView(label("Prexpe Sync", 24f, Color.WHITE))
-        root.addView(label("Envía las notificaciones de Prexpe a tu panel de forma automática.", 13f, Color.GRAY))
+        // Encabezado
+        root.addView(label("Prexpe Sync", 26f, "#FFFFFF", bold = true))
+        root.addView(label("Sincronización automática en segundo plano (ultra bajo consumo).", 13f, "#8A8A8A"))
 
-        statusView = label("", 14f, Color.WHITE)
-        root.addView(statusView)
-
-        urlInput = field("https://verificador-de-pago.vercel.app", Store.get(this, "url"))
-        keyInput = field("pk_prexpe_...", Store.get(this, "key"))
-        secretInput = field("sk_prexpe_...", Store.get(this, "secret"), password = true)
-        filterInput = field("prexpe", Store.get(this, "filter", "prexpe"))
-
-        root.addView(label("URL del panel (Vercel)"))
-        root.addView(urlInput)
-        root.addView(label("API Key"))
-        root.addView(keyInput)
-        root.addView(label("API Secret"))
-        root.addView(secretInput)
-        root.addView(label("Filtro de app (paquete o título; separa con comas)"))
-        root.addView(filterInput)
-
-        root.addView(button("Guardar configuración") {
-            saveConfig()
-            toast("Configuración guardada")
-        })
-        root.addView(button("1) Dar acceso a notificaciones") {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        })
-        root.addView(button("2) Quitar restricción de batería") {
-            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-        })
-        root.addView(button("Probar conexión con el panel") { testConnection() })
-        root.addView(button("Reintentar envíos pendientes") {
-            Thread { PrexpeNotificationService.flushQueue(applicationContext) }.start()
+        // Tarjeta de Estado
+        root.addView(card {
+            val row = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(label("Estado del servicio", 15f, "#FFFFFF", bold = true).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            statusPill = TextView(this@MainActivity).apply {
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+            }
+            row.addView(statusPill)
+            addView(row)
+            queueView = label("", 12f, "#9A9A9A")
+            addView(queueView)
         })
 
-        root.addView(label("Bitácora", 16f, Color.WHITE))
-        logView = label("", 12f, Color.LTGRAY)
-        root.addView(logView)
+        // Tarjeta de Configuración
+        root.addView(card {
+            addView(label("Conexión con el Panel", 15f, "#FFFFFF", bold = true))
+            urlInput = field("https://verificador-de-pago.vercel.app", Store.get(this@MainActivity, "url", "https://verificador-de-pago.vercel.app"))
+            tokenInput = field("mob_prexpe_...", Store.get(this@MainActivity, "mobile_token"), secret = true)
+            filterInput = field("prexpe", Store.get(this@MainActivity, "filter", "prexpe"))
 
-        root.addView(label("Últimas notificaciones vistas (para ajustar el filtro)", 14f, Color.WHITE))
-        seenView = label("", 12f, Color.GRAY)
-        root.addView(seenView)
+            addView(label("URL del panel (Vercel)"))
+            addView(urlInput)
+            addView(label("Token Móvil (pestaña App Móvil del panel)"))
+            addView(tokenInput)
+            addView(label("Filtro de app (paquete o título)"))
+            addView(filterInput)
+
+            addView(btn("Guardar y Probar Conexión", primary = true) { testConnection() })
+        })
+
+        // Tarjeta de Permisos 24/7
+        root.addView(card {
+            addView(label("Permisos 24/7 en Segundo Plano", 15f, "#FFFFFF", bold = true))
+            addView(label("Activa ambos permisos una sola vez para que Android no cierre el servicio.", 12f, "#8A8A8A"))
+            addView(btn("1. Activar acceso a notificaciones", primary = false) {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            })
+            addView(btn("2. Quitar restricción de batería", primary = false) {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            })
+            addView(btn("Reintentar envíos pendientes", primary = false) {
+                Thread { PrexpeNotificationService.flushQueue(applicationContext) }.start()
+                toast("Revisando cola...")
+            })
+        })
+
+        // Tarjeta de Bitácora
+        root.addView(card {
+            addView(label("Bitácora de Envíos", 15f, "#FFFFFF", bold = true))
+            logView = label("", 12f, "#CCCCCC")
+            addView(logView)
+        })
+
+        // Tarjeta de Notificaciones vistas
+        root.addView(card {
+            addView(label("Últimas Notificaciones Vistas", 14f, "#FFFFFF", bold = true))
+            seenView = label("", 12f, "#8A8A8A")
+            addView(seenView)
+        })
 
         setContentView(ScrollView(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -135,8 +202,7 @@ class MainActivity : Activity() {
 
     private fun saveConfig() {
         Store.put(this, "url", urlInput.text.toString().trim())
-        Store.put(this, "key", keyInput.text.toString().trim())
-        Store.put(this, "secret", secretInput.text.toString().trim())
+        Store.put(this, "mobile_token", tokenInput.text.toString().trim())
         Store.put(this, "filter", filterInput.text.toString().trim())
     }
 
@@ -147,9 +213,15 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
-        val access = if (listenerEnabled()) "ACTIVO" else "NO ACTIVADO (usa el botón 1)"
-        statusView.text = "Acceso a notificaciones: $access\n" +
-            "Envíos pendientes en cola: ${Store.queueSize(this)}"
+        val active = listenerEnabled()
+        statusPill.text = if (active) "ACTIVO" else "FALTA PERMISO"
+        statusPill.setTextColor(Color.parseColor(if (active) "#000000" else "#F59E0B"))
+        statusPill.background = boxBg(
+            Color.parseColor(if (active) "#FFFFFF" else "#1F1605"),
+            Color.parseColor(if (active) "#FFFFFF" else "#F59E0B"),
+            99
+        )
+        queueView.text = "Pendientes en cola: ${Store.queueSize(this)}  •  Modo ahorro 0% CPU en reposo"
         logView.text = Store.get(this, "log").ifBlank { "Sin eventos todavía." }
         seenView.text = Store.get(this, "seen").ifBlank { "Aún no se ha visto ninguna notificación." }
     }
@@ -166,12 +238,15 @@ class MainActivity : Activity() {
         Thread {
             val r = Sender.post(ctx, body)
             val msg = if (r.delivered) {
-                "Conexión OK: el panel respondió correctamente"
+                "Conexión OK: Token Móvil aceptado"
             } else {
                 "Falló: ${r.message}"
             }
             Store.log(ctx, "Prueba: $msg")
-            runOnUiThread { toast(msg) }
+            runOnUiThread {
+                refresh()
+                toast(msg)
+            }
         }.start()
     }
 
