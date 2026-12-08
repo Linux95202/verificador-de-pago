@@ -175,57 +175,12 @@
             <button type="submit" id="btnLogin">Conectar Cuenta</button>
           </div>
         </div>
-        <label style="display:flex; align-items:center; gap:8px; margin-top:10px; cursor:pointer;">
-          <input type="checkbox" id="saveEncrypted" style="width:auto;" />
-          Guardar credenciales cifradas localmente (Windows DPAPI)
-        </label>
       </form>
       <div id="loginResult" class="result-box"></div>
       <div id="screenshotBox" style="display:none; margin-top:12px;">
         <div class="sub" style="margin-bottom:6px;">Vista actual de Prexpe:</div>
         <img id="sessionImg" alt="Vista Prexpe" style="max-width:100%; border-radius:10px; border:1px solid var(--border);" />
       </div>
-    </div>
-
-    <div class="card">
-      <h2>Conexión por Cookies / Token (Prueba Directa para Vercel)</h2>
-      <div class="sub" style="margin-bottom:12px;">
-        Pega la URL de movimientos de Prexpe y tu <code>Cookie</code> (o <code>Bearer Token</code>) de Brave para probar si sincroniza directo desde la nube sin VPS.
-      </div>
-      <form onsubmit="testPrexpeHttpSession(event)">
-        <div style="display:grid; gap:10px;">
-          <div class="form-grid" style="grid-template-columns: 120px 1fr;">
-            <div>
-              <label>Método</label>
-              <select id="httpMethod">
-                <option value="POST" selected>POST</option>
-                <option value="GET">GET</option>
-              </select>
-            </div>
-            <div>
-              <label>URL de Movimientos en Prexpe</label>
-              <input type="url" id="httpMovUrl" placeholder="https://app.prexpe.com.pe/..." required />
-            </div>
-          </div>
-          <div>
-            <label>Cookie de Sesión (desde Brave DevTools &rarr; Network &rarr; Cookie)</label>
-            <input type="password" id="httpCookie" placeholder="Pega tu header Cookie" />
-          </div>
-          <div>
-            <label>Payload / Body (opcional, desde pestaña Payload en DevTools)</label>
-            <input type="text" id="httpBody" placeholder='Ej. {} o parámetros si usa POST' />
-          </div>
-          <div>
-            <label>Bearer Token (opcional)</label>
-            <input type="password" id="httpBearer" placeholder="Opcional" />
-          </div>
-          <div class="actions">
-            <button type="submit" id="btnHttpTest">Probar y Sincronizar</button>
-            <button type="button" class="secondary" onclick="syncPrexpeHttpNow()">Sincronizar Ahora</button>
-          </div>
-        </div>
-      </form>
-      <div id="httpSessionResult" class="result-box"></div>
     </div>
     </section>
 
@@ -531,7 +486,7 @@
           body: JSON.stringify({
             document: document.getElementById('prexpeDoc').value,
             password: document.getElementById('prexpePass').value,
-            save_encrypted: document.getElementById('saveEncrypted').checked
+            save_encrypted: false
           })
         });
         const data = await res.json();
@@ -550,45 +505,6 @@
         btn.textContent = 'Conectar Cuenta';
         await refreshAll();
       }
-    }
-
-    async function testPrexpeHttpSession(e) {
-      e.preventDefault();
-      const btn = document.getElementById('btnHttpTest');
-      const box = document.getElementById('httpSessionResult');
-      btn.disabled = true;
-      btn.textContent = 'Probando...';
-      try {
-        const res = await fetch('/api/integrations/prexpe-http', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            movements_url: document.getElementById('httpMovUrl').value,
-            method: document.getElementById('httpMethod').value,
-            request_body: document.getElementById('httpBody').value,
-            cookie: document.getElementById('httpCookie').value,
-            bearer_token: document.getElementById('httpBearer').value
-          })
-        });
-        const data = await res.json();
-        box.className = 'result-box ' + (data.ok ? 'ok' : 'fail');
-        box.style.display = 'block';
-        box.textContent = data.message || data.detail || 'Prueba completada.';
-      } finally {
-        btn.disabled = false;
-        btn.textContent = 'Probar y Sincronizar';
-        await refreshAll();
-      }
-    }
-
-    async function syncPrexpeHttpNow() {
-      const box = document.getElementById('httpSessionResult');
-      const res = await fetch('/api/integrations/prexpe-http/sync', { method: 'POST' });
-      const data = await res.json();
-      box.className = 'result-box ' + (data.ok ? 'ok' : 'fail');
-      box.style.display = 'block';
-      box.textContent = data.message || data.detail || 'Sincronización ejecutada.';
-      await refreshAll();
     }
 
     async function startBrowser() {
