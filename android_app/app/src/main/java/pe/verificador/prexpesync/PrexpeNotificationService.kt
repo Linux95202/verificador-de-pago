@@ -147,8 +147,11 @@ class PrexpeNotificationService : NotificationListenerService() {
         private fun summarize(json: String): String = try {
             val o = JSONObject(json)
             if (o.optBoolean("parsed")) {
-                "${o.optString("currency")} ${o.optDouble("amount")} ${o.optString("direction")}" +
-                    " (guardado=${o.optBoolean("saved")})"
+                val fecha = o.optString("tx_date")
+                val hora = o.optString("tx_time")
+                val amt = String.format(java.util.Locale.US, "%.2f", o.optDouble("amount"))
+                "$fecha $hora • ${o.optString("currency")} $amt (${o.optString("direction")})" +
+                    " • guardado=${o.optBoolean("saved")}"
             } else {
                 "ignorada: ${o.optString("reason")}"
             }

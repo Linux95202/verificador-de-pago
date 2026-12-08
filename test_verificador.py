@@ -285,6 +285,7 @@ class TestPrexpeVerificador(unittest.TestCase):
         self.assertEqual(dry.status_code, 200)
         self.assertTrue(dry.json()["parsed"])
         self.assertFalse(dry.json()["saved"])
+        self.assertTrue(bool(dry.json().get("tx_time")))
         self.assertEqual(storage.list_transactions(limit=10), [])
 
         client.post("/api/auth/login", json={"username": "admin", "password": "admin2027"})

@@ -109,7 +109,8 @@ def parse_notification(
         {
             "tx_hash": digest,
             "tx_date": moment.strftime("%Y-%m-%d"),
-            "tx_datetime_raw": moment.isoformat(timespec="seconds"),
+            "tx_time": moment.strftime("%H:%M:%S"),
+            "tx_datetime_raw": moment.strftime("%Y-%m-%d %H:%M:%S"),
             "description": full[:180],
             "amount": amount,
             "currency": currency,

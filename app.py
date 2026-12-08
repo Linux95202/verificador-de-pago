@@ -588,6 +588,7 @@ async def api_push_notification(payload: PushNotificationRequest) -> dict[str, A
         "currency": movement["currency"],
         "direction": movement["direction"],
         "tx_date": movement["tx_date"],
+        "tx_time": movement.get("tx_time", ""),
     }
     if payload.dry_run:
         return {"ok": True, "parsed": True, "saved": False, "dry_run": True, **summary}

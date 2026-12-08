@@ -35,6 +35,13 @@ class MainActivity : Activity() {
     private lateinit var logView: TextView
     private lateinit var seenView: TextView
 
+    private lateinit var tabInicioBtn: Button
+    private lateinit var tabConexionBtn: Button
+    private lateinit var tabPermisosBtn: Button
+    private lateinit var panelInicio: LinearLayout
+    private lateinit var panelConexion: LinearLayout
+    private lateinit var panelPermisos: LinearLayout
+
     private val providers = arrayOf("Prexpe", "Yape", "Ligo")
     private val providerKeys = arrayOf("prexpe", "yape", "ligo")
 
@@ -113,21 +120,68 @@ class MainActivity : Activity() {
             setOnClickListener { onClick() }
         }
 
+    private fun tabButton(text: String, tabIndex: Int) = Button(this).apply {
+        this.text = text
+        isAllCaps = false
+        textSize = 13f
+        setTypeface(null, Typeface.BOLD)
+        setPadding(dp(6), dp(9), dp(6), dp(9))
+        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            if (tabIndex < 2) rightMargin = dp(6)
+        }
+        setOnClickListener { selectTab(tabIndex) }
+    }
+
+    private fun selectTab(index: Int) {
+        val panels = arrayOf(panelInicio, panelConexion, panelPermisos)
+        val buttons = arrayOf(tabInicioBtn, tabConexionBtn, tabPermisosBtn)
+        for (i in 0..2) {
+            val active = (i == index)
+            panels[i].visibility = if (active) View.VISIBLE else View.GONE
+            buttons[i].setTextColor(if (active) Color.BLACK else Color.parseColor("#9A9A9A"))
+            buttons[i].background = boxBg(
+                Color.parseColor(if (active) "#FFFFFF" else "#0D0D0D"),
+                Color.parseColor(if (active) "#FFFFFF" else "#242424"),
+                10
+            )
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(28), dp(16), dp(28))
+            setPadding(dp(16), dp(24), dp(16), dp(28))
             setBackgroundColor(Color.BLACK)
         }
 
         // Encabezado
-        root.addView(label("Prexpe Sync", 26f, "#FFFFFF", bold = true))
-        root.addView(label("Sincronización automática en segundo plano (ultra bajo consumo).", 13f, "#8A8A8A"))
+        root.addView(label("Prexpe Sync", 25f, "#FFFFFF", bold = true))
+        root.addView(label("Lector automático de pagos (Fecha, Hora y Monto).", 13f, "#8A8A8A"))
 
-        // Tarjeta de Estado
-        root.addView(card {
+        // Barra de 3 Pestañas
+        val tabBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(10)
+                bottomMargin = dp(14)
+            }
+        }
+        tabInicioBtn = tabButton("Inicio", 0)
+        tabConexionBtn = tabButton("Conexión", 1)
+        tabPermisosBtn = tabButton("Permisos", 2)
+        tabBar.addView(tabInicioBtn)
+        tabBar.addView(tabConexionBtn)
+        tabBar.addView(tabPermisosBtn)
+        root.addView(tabBar)
+
+        // --- PESTAÑA 1: INICIO (Estado + Notificaciones leídas) ---
+        panelInicio = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panelInicio.addView(card {
             val row = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -145,11 +199,26 @@ class MainActivity : Activity() {
             queueView = label("", 12f, "#9A9A9A")
             addView(queueView)
         })
+        panelInicio.addView(card {
+            addView(label("Notificaciones Leídas (Fecha, Hora y Monto)", 15f, "#FFFFFF", bold = true))
+            logView = label("", 12f, "#E5E5E5")
+            addView(logView)
+        })
+        panelInicio.addView(card {
+            addView(label("Últimas Notificaciones Vistas", 14f, "#FFFFFF", bold = true))
+            seenView = label("", 12f, "#8A8A8A")
+            addView(seenView)
+        })
+        root.addView(panelInicio)
 
-        // Tarjeta de Configuración
-        root.addView(card {
+        // --- PESTAÑA 2: CONEXIÓN ---
+        panelConexion = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panelConexion.addView(card {
             addView(label("Conexión con el Panel", 15f, "#FFFFFF", bold = true))
-            urlInput = field("https://verificador-de-pago.vercel.app", Store.get(this@MainActivity, "url", "https://verificador-de-pago.vercel.app"))
+            urlInput = field(
+                "https://verificador-de-pago.vercel.app",
+                Store.get(this@MainActivity, "url", "https://verificador-de-pago.vercel.app")
+            )
             tokenInput = field("mob_prexpe_...", Store.get(this@MainActivity, "mobile_token"), secret = true)
             filterInput = field("Opcional (auto según medio elegido)", Store.get(this@MainActivity, "filter", ""))
 
@@ -167,6 +236,7 @@ class MainActivity : Activity() {
                         v.textSize = 14f
                         return v
                     }
+
                     override fun getDropDownView(pos: Int, convertView: View?, parent: ViewGroup): View {
                         val v = super.getDropDownView(pos, convertView, parent) as TextView
                         v.setBackgroundColor(Color.parseColor("#111111"))
@@ -183,6 +253,7 @@ class MainActivity : Activity() {
                         Store.put(this@MainActivity, "provider", providerKeys[pos])
                         refresh()
                     }
+
                     override fun onNothingSelected(p: AdapterView<*>?) {}
                 }
             }
@@ -198,12 +269,14 @@ class MainActivity : Activity() {
 
             addView(btn("Guardar y Probar Conexión", primary = true) { testConnection() })
         })
+        root.addView(panelConexion)
 
-        // Tarjeta de Permisos 24/7
-        root.addView(card {
+        // --- PESTAÑA 3: PERMISOS ---
+        panelPermisos = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panelPermisos.addView(card {
             addView(label("Permisos 24/7 en Segundo Plano", 15f, "#FFFFFF", bold = true))
             addView(label("Activa ambos permisos una sola vez para que Android no cierre el servicio.", 12f, "#8A8A8A"))
-            addView(btn("1. Activar acceso a notificaciones", primary = false) {
+            addView(btn("1. Activar acceso a notificaciones", primary = true) {
                 startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             })
             addView(btn("2. Quitar restricción de batería", primary = false) {
@@ -213,21 +286,11 @@ class MainActivity : Activity() {
                 Thread { PrexpeNotificationService.flushQueue(applicationContext) }.start()
                 toast("Revisando cola...")
             })
+            addView(label("Tip Xiaomi/Redmi/Oppo: activa 'Inicio automático' (Autostart) en Ajustes de la app.", 11f, "#737373"))
         })
+        root.addView(panelPermisos)
 
-        // Tarjeta de Bitácora
-        root.addView(card {
-            addView(label("Bitácora de Envíos", 15f, "#FFFFFF", bold = true))
-            logView = label("", 12f, "#CCCCCC")
-            addView(logView)
-        })
-
-        // Tarjeta de Notificaciones vistas
-        root.addView(card {
-            addView(label("Últimas Notificaciones Vistas", 14f, "#FFFFFF", bold = true))
-            seenView = label("", 12f, "#8A8A8A")
-            addView(seenView)
-        })
+        selectTab(0)
 
         setContentView(ScrollView(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -270,7 +333,7 @@ class MainActivity : Activity() {
             99
         )
         queueView.text = "Solo leyendo: $prov  •  Cola: ${Store.queueSize(this)}  •  0% CPU en reposo"
-        logView.text = Store.get(this, "log").ifBlank { "Sin eventos todavía." }
+        logView.text = Store.get(this, "log").ifBlank { "Sin notificaciones de pago todavía." }
         seenView.text = Store.get(this, "seen").ifBlank { "Aún no se ha visto ninguna notificación." }
     }
 

@@ -359,7 +359,7 @@
       const txBody = document.getElementById('txBody');
       txBody.innerHTML = txData.items.map(t => `
         <tr>
-          <td>${t.tx_date}</td>
+          <td>${escapeHtml(t.tx_datetime_raw || t.tx_date)}</td>
           <td>${escapeHtml(t.description || t.raw_text)}</td>
           <td class="${t.direction === 'IN' ? 'amt-in' : 'amt-out'}">${t.direction === 'IN' ? '+' : '-'} ${t.currency} ${Number(t.amount).toFixed(2)}</td>
           <td>${t.verified_for_order ? `<span class="pill used">Usado: ${escapeHtml(t.verified_for_order)}</span>` : '<span class="pill">Disponible</span>'}</td>
