@@ -249,8 +249,10 @@ class TestPrexpeVerificador(unittest.TestCase):
         self.assertEqual(mov["direction"], "OUT")
         mov, _ = parse_notification("Prexpe", "Te transfirieron US$ 15 desde el exterior", 1796700000000)
         self.assertEqual((mov["amount"], mov["currency"]), (15.0, "USD"))
-        mov, _ = parse_notification("Prexpe", "Abono de 50,00 soles en tu cuenta", 1796700000000)
-        self.assertEqual((mov["amount"], mov["direction"]), (50.0, "IN"))
+        mov, _ = parse_notification("Prexpe", "Abono de 50,00 soles en tu cuenta", 1796700000000, provider="ligo")
+        self.assertEqual((mov["amount"], mov["direction"], mov["source"]), (50.0, "IN", "android_ligo"))
+        mov, _ = parse_notification("Yape!", "Juan Perez te envió un pago por S/ 35.00", 1796700000000, provider="yape")
+        self.assertEqual((mov["amount"], mov["direction"], mov["source"]), (35.0, "IN", "android_yape"))
         # Sin monto / sin dirección: se ignoran con motivo
         self.assertIsNone(parse_notification("Prexpe", "Bienvenido a Prexpe", 1)[0])
         self.assertIsNone(parse_notification("Prexpe", "Tu saldo es S/ 30.00", 1)[0])

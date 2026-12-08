@@ -72,29 +72,37 @@ class PrexpeNotificationService : NotificationListenerService() {
         if (title.isBlank() && text.isBlank()) return
 
         Store.rememberSeen(this, "${sbn.packageName} | ${title.take(40)}")
-        if (!matchesFilter(sbn.packageName, title)) return
+        val provider = Store.get(this, "provider", "prexpe").lowercase()
+        if (!matchesProvider(provider, sbn.packageName, title)) return
 
         val now = System.currentTimeMillis()
-        if (Store.isDuplicate("${sbn.packageName}|$title|$text", now)) return
+        if (Store.isDuplicate("$provider|${sbn.packageName}|$title|$text", now)) return
 
         val payload = JSONObject()
+            .put("provider", provider)
             .put("package", sbn.packageName)
             .put("title", title)
             .put("text", text)
             .put("posted_at_ms", sbn.postTime)
             .toString()
 
-        Store.log(this, "Notificación: ${text.take(70)}")
+        Store.log(this, "[$provider] Notificación: ${text.take(65)}")
         val ctx = applicationContext
         io.execute { deliver(ctx, payload) }
     }
 
-    private fun matchesFilter(pkg: String, title: String): Boolean {
-        val filters = Store.get(this, "filter", "prexpe")
-            .lowercase().split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        if (filters.isEmpty()) return true
+    private fun matchesProvider(provider: String, pkg: String, title: String): Boolean {
         val haystack = "${pkg.lowercase()} ${title.lowercase()}"
-        return filters.any { haystack.contains(it) }
+        val custom = Store.get(this, "filter", "")
+            .lowercase().split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
+        val providerTokens = when (provider) {
+            "yape" -> listOf("yape", "yapeapp")
+            "ligo" -> listOf("ligo", "tarjetasperuanas")
+            else -> listOf("prexpe")
+        }
+        val tokens = if (custom.isNotEmpty()) custom else providerTokens
+        return tokens.any { haystack.contains(it) }
     }
 
     override fun onDestroy() {

@@ -18,8 +18,9 @@ _AMOUNT_SUFFIX = re.compile(
 
 _IN_WORDS = (
     "recibiste", "has recibido", "recibido", "te enviaron", "te envió", "te envio",
+    "envió un pago", "envio un pago", "te yapeó", "te yapeo", "yapeo",
     "te transfirieron", "te transfirió", "te depositaron", "abono", "depósito",
-    "deposito", "ingreso", "te pagaron", "transferencia recibida",
+    "deposito", "ingreso", "te pagaron", "pago recibido", "transferencia recibida",
 )
 _OUT_WORDS = (
     "enviaste", "transferiste", "pagaste", "retiro", "compra", "débito", "debito",
@@ -80,6 +81,7 @@ def parse_notification(
     text: str,
     posted_ms: int | None = None,
     package: str = "",
+    provider: str = "prexpe",
 ) -> tuple[dict[str, Any] | None, str]:
     """Devuelve (movimiento, motivo). Si no es un pago reconocible, movimiento=None."""
     title = (title or "").strip()
@@ -100,6 +102,9 @@ def parse_notification(
     bucket = ts_ms // DEDUP_BUCKET_MS
     digest = hashlib.sha256(f"notif|{title}|{text}|{bucket}".encode("utf-8")).hexdigest()[:24]
     amount, currency = amt
+    prov = (provider or "prexpe").strip().lower()
+    if prov not in ("prexpe", "yape", "ligo"):
+        prov = "app"
     return (
         {
             "tx_hash": digest,
@@ -109,8 +114,8 @@ def parse_notification(
             "amount": amount,
             "currency": currency,
             "direction": direction,
-            "raw_text": f"[{package}] {full}"[:400],
-            "source": "android_app",
+            "raw_text": f"[{prov}:{package}] {full}"[:400],
+            "source": f"android_{prov}",
         },
         "OK",
     )

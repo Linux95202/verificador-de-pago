@@ -11,10 +11,15 @@ import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
@@ -23,11 +28,15 @@ class MainActivity : Activity() {
 
     private lateinit var urlInput: EditText
     private lateinit var tokenInput: EditText
+    private lateinit var providerSpinner: Spinner
     private lateinit var filterInput: EditText
     private lateinit var statusPill: TextView
     private lateinit var queueView: TextView
     private lateinit var logView: TextView
     private lateinit var seenView: TextView
+
+    private val providers = arrayOf("Prexpe", "Yape", "Ligo")
+    private val providerKeys = arrayOf("prexpe", "yape", "ligo")
 
     private val handler = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
@@ -142,13 +151,49 @@ class MainActivity : Activity() {
             addView(label("Conexión con el Panel", 15f, "#FFFFFF", bold = true))
             urlInput = field("https://verificador-de-pago.vercel.app", Store.get(this@MainActivity, "url", "https://verificador-de-pago.vercel.app"))
             tokenInput = field("mob_prexpe_...", Store.get(this@MainActivity, "mobile_token"), secret = true)
-            filterInput = field("prexpe", Store.get(this@MainActivity, "filter", "prexpe"))
+            filterInput = field("Opcional (auto según medio elegido)", Store.get(this@MainActivity, "filter", ""))
 
+            providerSpinner = Spinner(this@MainActivity).apply {
+                background = boxBg(Color.parseColor("#030303"), Color.parseColor("#2B2B2B"), 10)
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                adapter = object : ArrayAdapter<String>(
+                    this@MainActivity,
+                    android.R.layout.simple_spinner_dropdown_item,
+                    providers
+                ) {
+                    override fun getView(pos: Int, convertView: View?, parent: ViewGroup): View {
+                        val v = super.getView(pos, convertView, parent) as TextView
+                        v.setTextColor(Color.WHITE)
+                        v.textSize = 14f
+                        return v
+                    }
+                    override fun getDropDownView(pos: Int, convertView: View?, parent: ViewGroup): View {
+                        val v = super.getDropDownView(pos, convertView, parent) as TextView
+                        v.setBackgroundColor(Color.parseColor("#111111"))
+                        v.setTextColor(Color.WHITE)
+                        v.setPadding(dp(12), dp(12), dp(12), dp(12))
+                        return v
+                    }
+                }
+                val saved = Store.get(this@MainActivity, "provider", "prexpe").lowercase()
+                val idx = providerKeys.indexOf(saved).let { if (it >= 0) it else 0 }
+                setSelection(idx)
+                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                        Store.put(this@MainActivity, "provider", providerKeys[pos])
+                        refresh()
+                    }
+                    override fun onNothingSelected(p: AdapterView<*>?) {}
+                }
+            }
+
+            addView(label("Medio de Pago Activo (solo leerá este medio)"))
+            addView(providerSpinner)
             addView(label("URL del panel (Vercel)"))
             addView(urlInput)
             addView(label("Token Móvil (pestaña App Móvil del panel)"))
             addView(tokenInput)
-            addView(label("Filtro de app (paquete o título)"))
+            addView(label("Filtro personalizado (dejar vacío para automático)"))
             addView(filterInput)
 
             addView(btn("Guardar y Probar Conexión", primary = true) { testConnection() })
@@ -201,6 +246,8 @@ class MainActivity : Activity() {
     }
 
     private fun saveConfig() {
+        val pos = providerSpinner.selectedItemPosition.coerceIn(0, providerKeys.lastIndex)
+        Store.put(this, "provider", providerKeys[pos])
         Store.put(this, "url", urlInput.text.toString().trim())
         Store.put(this, "mobile_token", tokenInput.text.toString().trim())
         Store.put(this, "filter", filterInput.text.toString().trim())
@@ -214,14 +261,15 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         val active = listenerEnabled()
-        statusPill.text = if (active) "ACTIVO" else "FALTA PERMISO"
+        val prov = Store.get(this, "provider", "prexpe").uppercase()
+        statusPill.text = if (active) "ACTIVO • $prov" else "FALTA PERMISO"
         statusPill.setTextColor(Color.parseColor(if (active) "#000000" else "#F59E0B"))
         statusPill.background = boxBg(
             Color.parseColor(if (active) "#FFFFFF" else "#1F1605"),
             Color.parseColor(if (active) "#FFFFFF" else "#F59E0B"),
             99
         )
-        queueView.text = "Pendientes en cola: ${Store.queueSize(this)}  •  Modo ahorro 0% CPU en reposo"
+        queueView.text = "Solo leyendo: $prov  •  Cola: ${Store.queueSize(this)}  •  0% CPU en reposo"
         logView.text = Store.get(this, "log").ifBlank { "Sin eventos todavía." }
         seenView.text = Store.get(this, "seen").ifBlank { "Aún no se ha visto ninguna notificación." }
     }
@@ -229,9 +277,11 @@ class MainActivity : Activity() {
     private fun testConnection() {
         saveConfig()
         val ctx = applicationContext
+        val prov = Store.get(ctx, "provider", "prexpe")
         val body = JSONObject()
+            .put("provider", prov)
             .put("package", "test")
-            .put("title", "Prexpe")
+            .put("title", prov.replaceFirstChar { it.uppercase() })
             .put("text", "Recibiste S/ 1.00 de PRUEBA")
             .put("dry_run", true)
             .toString()

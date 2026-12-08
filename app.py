@@ -199,6 +199,7 @@ class GasConfigRequest(BaseModel):
 
 
 class PushNotificationRequest(BaseModel):
+    provider: str = Field(default="prexpe", max_length=40)
     package: str = Field(default="", max_length=200)
     title: str = Field(default="", max_length=500)
     text: str = Field(default="", max_length=2000)
@@ -533,7 +534,7 @@ async def mobile_token_revoke() -> dict[str, Any]:
 async def api_push_notification(payload: PushNotificationRequest) -> dict[str, Any]:
     """Recibe una notificación de Prexpe desde la app Android, la interpreta y guarda el pago."""
     movement, reason = parse_notification(
-        payload.title, payload.text, payload.posted_at_ms, payload.package
+        payload.title, payload.text, payload.posted_at_ms, payload.package, payload.provider
     )
     if movement is None:
         return {"ok": True, "parsed": False, "saved": False, "reason": reason}
