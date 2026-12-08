@@ -20,8 +20,8 @@ def _load_dotenv() -> None:
 
 _load_dotenv()
 
-DATA_DIR = BASE_DIR / "data"
-PROFILE_DIR = BASE_DIR / "browser_profile"
+DATA_DIR = Path(os.getenv("PREXPE_DATA_DIR", str(BASE_DIR / "data")))
+PROFILE_DIR = Path(os.getenv("PREXPE_PROFILE_DIR", str(BASE_DIR / "browser_profile")))
 DB_PATH = DATA_DIR / "prexpe_pagos.db"
 SELECTORS_OVERRIDE_PATH = DATA_DIR / "selectors.json"
 
@@ -32,8 +32,8 @@ KEEP_ALIVE_INTERVAL_SECONDS = 45
 AUTO_SYNC_INTERVAL_SECONDS = 60
 DEFAULT_AMOUNT_TOLERANCE = 0.01
 
-HOST = "127.0.0.1"
-PORT = 8765
+PORT = int(os.getenv("PORT", "8765"))
+HOST = os.getenv("HOST", "0.0.0.0" if os.getenv("PORT") else "127.0.0.1")
 
 IS_VERCEL = bool(os.getenv("VERCEL"))
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")

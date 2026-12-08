@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -184,14 +185,17 @@ class PrexpeSessionManager:
                 except Exception:
                     pass
             self._pw = await async_playwright().start()
+            use_headless = headless or (os.name != "nt" and not os.getenv("DISPLAY"))
             self._context = await self._pw.chromium.launch_persistent_context(
                 user_data_dir=str(PROFILE_DIR),
-                headless=headless,
+                headless=use_headless,
                 viewport={"width": 1280, "height": 840},
                 args=[
                     "--disable-blink-features=AutomationControlled",
                     "--no-first-run",
                     "--no-default-browser-check",
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
                 ],
             )
 
