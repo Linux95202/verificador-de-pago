@@ -164,6 +164,7 @@
           </div>
           <div class="actions">
             <span id="mobileTokBadge" class="badge NEEDS_LOGIN">Sin Token</span>
+            <button type="button" class="secondary" onclick="checkMobileConnection()">Verificar Conexión App</button>
             <button type="button" class="secondary" onclick="revealMobileToken()">Ver / Ocultar</button>
             <button type="button" onclick="generateMobileToken()">Generar Token Móvil</button>
             <button type="button" class="secondary" onclick="revokeMobileToken()">Revocar</button>
@@ -442,6 +443,16 @@
       box.textContent = res.ok
         ? `Sincronizado a Google Sheets: ${data.transactions_sent} transacciones y ${data.orders_synced} pedidos.`
         : (data.detail || 'No se pudo sincronizar.');
+    }
+
+    async function checkMobileConnection() {
+      const box = document.getElementById('mobileTokResult');
+      const res = await fetch('/api/mobile-token/check');
+      const data = await res.json();
+      box.className = 'result-box ' + (data.connected ? 'ok' : 'fail');
+      box.style.display = 'block';
+      box.dataset.revealed = '0';
+      box.textContent = data.message || 'No se pudo verificar.';
     }
 
     async function revealMobileToken() {

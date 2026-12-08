@@ -280,12 +280,19 @@ class TestPrexpeVerificador(unittest.TestCase):
                 headers={"X-MOBILE-TOKEN": tok or mob_token},
             )
 
-        # Prueba (dry_run): interpreta pero no guarda
-        dry = mob_post({"title": "Prexpe", "text": "Recibiste S/ 77.00", "dry_run": True})
+        # Prueba (dry_run): interpreta pero no guarda y registra ping de conexión
+        dry = mob_post({"provider": "yape", "title": "Yape", "text": "Recibiste S/ 77.00", "dry_run": True})
         self.assertEqual(dry.status_code, 200)
         self.assertTrue(dry.json()["parsed"])
         self.assertFalse(dry.json()["saved"])
         self.assertEqual(storage.list_transactions(limit=10), [])
+
+        client.post("/api/auth/login", json={"username": "admin", "password": "admin2027"})
+        chk = client.get("/api/mobile-token/check")
+        self.assertEqual(chk.status_code, 200)
+        self.assertTrue(chk.json()["connected"])
+        self.assertEqual(chk.json()["last_ping"]["provider"], "yape")
+        client.post("/api/auth/logout")
 
         # Notificación real: se guarda una vez aunque se envíe dos veces
         n1 = mob_post({"title": "Prexpe", "text": "Recibiste S/ 77.00 de ANA", "posted_at_ms": 1796700000000})

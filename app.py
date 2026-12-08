@@ -2,9 +2,11 @@
 
 import hashlib
 import hmac
+import json
 import os
 import secrets
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -527,12 +529,55 @@ async def mobile_token_generate() -> dict[str, Any]:
 @app.delete("/api/mobile-token", dependencies=[Depends(require_panel_session)])
 async def mobile_token_revoke() -> dict[str, Any]:
     set_setting("mobile_ingest_token", "")
+    set_setting("mobile_last_ping", "")
     return {"ok": True}
+
+
+@app.get("/api/mobile-token/check", dependencies=[Depends(require_panel_session)])
+async def mobile_token_check() -> dict[str, Any]:
+    """Verifica si el Token Móvil está configurado y si la app Android ya se conectó."""
+    tok = (os.getenv("MOBILE_INGEST_TOKEN", "") or get_setting("mobile_ingest_token")).strip()
+    if not tok:
+        return {"ok": False, "configured": False, "connected": False, "message": "Primero genera un Token Móvil."}
+    raw_ping = get_setting("mobile_last_ping")
+    if not raw_ping:
+        return {
+            "ok": True,
+            "configured": True,
+            "connected": False,
+            "message": "Token activo, pero la app aún no ha enviado ninguna prueba ni pago. Presiona 'Guardar y Probar Conexión' en tu celular.",
+        }
+    try:
+        ping = json.loads(raw_ping)
+    except Exception:
+        ping = {"at": raw_ping}
+    return {
+        "ok": True,
+        "configured": True,
+        "connected": True,
+        "last_ping": ping,
+        "message": f"Conectado correctamente con la app móvil ({ping.get('provider', 'prexpe').upper()}) — última señal: {ping.get('at', '')}.",
+    }
 
 
 @app.post("/api/integrations/push-notification", dependencies=[Depends(require_mobile_token)])
 async def api_push_notification(payload: PushNotificationRequest) -> dict[str, Any]:
     """Recibe una notificación de Prexpe desde la app Android, la interpreta y guarda el pago."""
+    try:
+        lima_now = datetime.now(timezone(timedelta(hours=-5))).isoformat(timespec="seconds")
+        set_setting(
+            "mobile_last_ping",
+            json.dumps(
+                {
+                    "at": lima_now,
+                    "provider": payload.provider,
+                    "package": payload.package,
+                    "dry_run": payload.dry_run,
+                }
+            ),
+        )
+    except Exception:
+        pass
     movement, reason = parse_notification(
         payload.title, payload.text, payload.posted_at_ms, payload.package, payload.provider
     )
