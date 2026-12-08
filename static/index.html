@@ -116,6 +116,7 @@
         <div class="sub">Recepción automática de pagos vía App Android (APK) &rarr; Supabase &rarr; Vercel</div>
       </div>
       <div class="actions">
+        <span id="appConnBadge" class="badge DISCONNECTED">App Desconectada</span>
         <span id="statusBadge" class="badge ACTIVE">En Línea</span>
         <button class="secondary" onclick="logoutPanel()">Salir</button>
       </div>
@@ -164,7 +165,6 @@
           </div>
           <div class="actions">
             <span id="mobileTokBadge" class="badge NEEDS_LOGIN">Sin Token</span>
-            <button type="button" class="secondary" onclick="checkMobileConnection()">Verificar Conexión App</button>
             <button type="button" class="secondary" onclick="revealMobileToken()">Ver / Ocultar</button>
             <button type="button" onclick="generateMobileToken()">Generar Token Móvil</button>
             <button type="button" class="secondary" onclick="revokeMobileToken()">Revocar</button>
@@ -338,14 +338,15 @@
       if (isRefreshing || document.visibilityState === 'hidden') return;
       isRefreshing = true;
       try {
-        const [hRes, txRes, vRes, oRes, kRes, gRes, mRes] = await Promise.all([
+        const [hRes, txRes, vRes, oRes, kRes, gRes, mRes, mcRes] = await Promise.all([
           fetch('/api/health'),
           fetch('/api/transactions?limit=50'),
           fetch('/api/verifications?limit=15'),
           fetch('/api/orders?limit=20'),
           fetch('/api/keys/status'),
           fetch('/api/integrations/gas'),
-          fetch('/api/mobile-token/status')
+          fetch('/api/mobile-token/status'),
+          fetch('/api/mobile-token/check')
         ]);
         if (!hRes.ok) return;
       const health = await hRes.json();
@@ -402,6 +403,19 @@
       const mBadge = document.getElementById('mobileTokBadge');
       mBadge.className = 'badge ' + (mData.configured ? 'ACTIVE' : 'NEEDS_LOGIN');
       mBadge.textContent = mData.configured ? `Activo (${mData.masked})` : 'Sin Token';
+
+      const mcData = await mcRes.json();
+      const appBadge = document.getElementById('appConnBadge');
+      if (mcData.connected) {
+        const prov = (mcData.last_ping && mcData.last_ping.provider ? mcData.last_ping.provider : 'prexpe').toUpperCase();
+        appBadge.className = 'badge ACTIVE';
+        appBadge.textContent = `App Conectada (${prov})`;
+        appBadge.title = mcData.message || '';
+      } else {
+        appBadge.className = 'badge DISCONNECTED';
+        appBadge.textContent = 'App Desconectada';
+        appBadge.title = mcData.message || '';
+      }
       } catch (_e) {
       } finally {
         isRefreshing = false;
@@ -443,16 +457,6 @@
       box.textContent = res.ok
         ? `Sincronizado a Google Sheets: ${data.transactions_sent} transacciones y ${data.orders_synced} pedidos.`
         : (data.detail || 'No se pudo sincronizar.');
-    }
-
-    async function checkMobileConnection() {
-      const box = document.getElementById('mobileTokResult');
-      const res = await fetch('/api/mobile-token/check');
-      const data = await res.json();
-      box.className = 'result-box ' + (data.connected ? 'ok' : 'fail');
-      box.style.display = 'block';
-      box.dataset.revealed = '0';
-      box.textContent = data.message || 'No se pudo verificar.';
     }
 
     async function revealMobileToken() {
