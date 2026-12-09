@@ -19,10 +19,11 @@ import org.json.JSONObject
 import java.util.concurrent.Executors
 
 /**
- * Servicio en segundo plano 24/7:
- * - Solo escucha el medio de pago seleccionado (Prexpe, Yape o Ligo).
- * - Se mantiene vivo como Foreground Service aunque cierres la app.
- * - Usa WakeLock breve (15s) para enviar pagos al instante incluso con pantalla apagada.
+ * Servicio ultra-optimizado en segundo plano:
+ * - 0% CPU en reposo: sin timers ni polling; solo despierta cuando llega una notificación del medio elegido.
+ * - Solo escucha el callback de red cuando hay envíos pendientes en cola.
+ * - Respeta pausa manual ("Detener servicio") para 0 consumo cuando no se usa.
+ * - Usa WakeLock breve (10s) al enviar pagos para evitar demoras en Samsung/Doze.
  */
 class PrexpeNotificationService : NotificationListenerService() {
 
@@ -30,18 +31,35 @@ class PrexpeNotificationService : NotificationListenerService() {
     private var netCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onListenerConnected() {
+        if (isPaused(this)) {
+            stopForegroundCompat()
+            unregisterNetworkFlush()
+            return
+        }
         startForegroundCompat()
-        Store.log(this, "Servicio activo en segundo plano (24/7)")
-        registerNetworkFlush()
+        Store.log(this, "Servicio activo en segundo plano (optimizado)")
+        if (Store.queueSize(this) > 0) registerNetworkFlush()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_PAUSE || isPaused(this)) {
+            unregisterNetworkFlush()
+            stopForegroundCompat()
+            stopSelf()
+            return START_NOT_STICKY
+        }
         startForegroundCompat()
-        registerNetworkFlush()
+        if (Store.queueSize(this) > 0) registerNetworkFlush()
         return START_STICKY
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        if (isPaused(this)) {
+            stopForegroundCompat()
+            stopSelf()
+            super.onTaskRemoved(rootIntent)
+            return
+        }
         startForegroundCompat()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             try {
@@ -52,8 +70,9 @@ class PrexpeNotificationService : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
-        Store.log(this, "Servicio desconectado, solicitando reconexión...")
         unregisterNetworkFlush()
+        if (isPaused(this)) return
+        Store.log(this, "Servicio desconectado, solicitando reconexión...")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             requestRebind(ComponentName(this, PrexpeNotificationService::class.java))
         }
@@ -65,10 +84,10 @@ class PrexpeNotificationService : NotificationListenerService() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val ch = NotificationChannel(
                     CHANNEL_ID,
-                    "Servicio de Pagos 24/7",
+                    "Servicio de Pagos",
                     NotificationManager.IMPORTANCE_MIN
                 ).apply {
-                    description = "Mantiene activa la detección automática de pagos en segundo plano"
+                    description = "Mantiene activa la detección rápida de pagos en segundo plano"
                     setShowBadge(false)
                 }
                 nm.createNotificationChannel(ch)
@@ -83,7 +102,7 @@ class PrexpeNotificationService : NotificationListenerService() {
             val prov = Store.get(this, "provider", "prexpe").uppercase()
             val notif = Notification.Builder(this, CHANNEL_ID)
                 .setContentTitle("Prexpe Sync activo • $prov")
-                .setContentText("Escuchando pagos en segundo plano")
+                .setContentText("Escuchando pagos en segundo plano (0% reposo)")
                 .setSmallIcon(android.R.drawable.stat_notify_sync)
                 .setOngoing(true)
                 .setContentIntent(pi)
@@ -98,14 +117,30 @@ class PrexpeNotificationService : NotificationListenerService() {
         }
     }
 
+    private fun stopForegroundCompat() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(Service.STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Exception) {}
+    }
+
     private fun registerNetworkFlush() {
         if (netCallback != null) return
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         val ctx = applicationContext
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                if (Store.queueSize(ctx) > 0) {
-                    io.execute { flushQueue(ctx) }
+                if (!isPaused(ctx) && Store.queueSize(ctx) > 0) {
+                    io.execute {
+                        flushQueue(ctx)
+                        if (Store.queueSize(ctx) == 0) unregisterNetworkFlush()
+                    }
+                } else {
+                    unregisterNetworkFlush()
                 }
             }
         }
@@ -125,19 +160,19 @@ class PrexpeNotificationService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (sbn == null || sbn.packageName == packageName) return
+        if (sbn == null || sbn.packageName == packageName || isPaused(this)) return
         val n = sbn.notification ?: return
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         val extras = n.extras ?: return
 
+        // Filtrar ESTRICTAMENTE antes de extraer textos largos o escribir en disco
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val provider = Store.get(this, "provider", "prexpe").lowercase()
+        if (!matchesProvider(provider, sbn.packageName, title)) return
+
         val big = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
         val text = (big ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()).orEmpty()
         if (title.isBlank() && text.isBlank()) return
-
-        // Filtrar ESTRICTAMENTE antes de guardar o procesar cualquier cosa: ignora WhatsApp/sistema/etc.
-        val provider = Store.get(this, "provider", "prexpe").lowercase()
-        if (!matchesProvider(provider, sbn.packageName, title)) return
 
         val now = System.currentTimeMillis()
         if (Store.isDuplicate("$provider|${sbn.packageName}|$title|$text", now)) return
@@ -154,7 +189,10 @@ class PrexpeNotificationService : NotificationListenerService() {
 
         Store.log(this, "[$provider] Notificación: ${text.take(65)}")
         val ctx = applicationContext
-        io.execute { deliver(ctx, payload) }
+        io.execute {
+            deliver(ctx, payload)
+            if (Store.queueSize(ctx) > 0) registerNetworkFlush() else unregisterNetworkFlush()
+        }
     }
 
     private fun matchesProvider(provider: String, pkg: String, title: String): Boolean {
@@ -176,8 +214,32 @@ class PrexpeNotificationService : NotificationListenerService() {
     companion object {
         private const val CHANNEL_ID = "prexpe_sync_bg"
         private const val NOTIF_ID = 1042
+        const val ACTION_PAUSE = "pe.verificador.prexpesync.ACTION_PAUSE"
+
+        fun isPaused(ctx: Context): Boolean = Store.get(ctx, "service_paused", "false") == "true"
+
+        fun pause(ctx: Context) {
+            Store.put(ctx, "service_paused", "true")
+            Store.log(ctx, "Servicio detenido manualmente por el usuario")
+            try {
+                val i = Intent(ctx, PrexpeNotificationService::class.java).apply { action = ACTION_PAUSE }
+                ctx.startService(i)
+            } catch (_: Exception) {}
+        }
+
+        fun resume(ctx: Context) {
+            Store.put(ctx, "service_paused", "false")
+            Store.log(ctx, "Servicio reanudado en segundo plano")
+            ensureForeground(ctx)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                try {
+                    requestRebind(ComponentName(ctx, PrexpeNotificationService::class.java))
+                } catch (_: Exception) {}
+            }
+        }
 
         fun ensureForeground(ctx: Context) {
+            if (isPaused(ctx)) return
             try {
                 val i = Intent(ctx, PrexpeNotificationService::class.java)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -192,7 +254,7 @@ class PrexpeNotificationService : NotificationListenerService() {
             val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
             val wl = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PrexpeSync::SendLock")
             try {
-                wl?.acquire(15_000L)
+                wl?.acquire(10_000L)
                 block()
             } finally {
                 try {
@@ -204,7 +266,7 @@ class PrexpeNotificationService : NotificationListenerService() {
         fun deliver(ctx: Context, payload: String) = withWakeLock(ctx) {
             var r = Sender.post(ctx, payload)
             if (!r.delivered && !r.permanent) {
-                try { Thread.sleep(700L) } catch (_: InterruptedException) {}
+                try { Thread.sleep(600L) } catch (_: InterruptedException) {}
                 r = Sender.post(ctx, payload)
             }
             when {
@@ -220,21 +282,23 @@ class PrexpeNotificationService : NotificationListenerService() {
             }
         }
 
-        fun flushQueue(ctx: Context) = withWakeLock(ctx) {
+        fun flushQueue(ctx: Context) {
             val items = Store.takeQueue(ctx)
-            if (items.isEmpty()) return@withWakeLock
-            var sent = 0
-            var pending = 0
-            for (p in items) {
-                val r = Sender.post(ctx, p)
-                if (r.delivered) {
-                    sent++
-                } else if (!r.permanent) {
-                    Store.enqueue(ctx, p)
-                    pending++
+            if (items.isEmpty()) return
+            withWakeLock(ctx) {
+                var sent = 0
+                var pending = 0
+                for (p in items) {
+                    val r = Sender.post(ctx, p)
+                    if (r.delivered) {
+                        sent++
+                    } else if (!r.permanent) {
+                        Store.enqueue(ctx, p)
+                        pending++
+                    }
                 }
+                Store.log(ctx, "Cola: $sent enviados, $pending pendientes")
             }
-            Store.log(ctx, "Cola: $sent enviados, $pending pendientes")
         }
 
         private fun summarize(json: String): String = try {

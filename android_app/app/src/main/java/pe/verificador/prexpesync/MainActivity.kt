@@ -1,13 +1,19 @@
 package pe.verificador.prexpesync
 
+import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
@@ -17,6 +23,7 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -33,6 +40,14 @@ class MainActivity : Activity() {
     private lateinit var queueView: TextView
     private lateinit var logView: TextView
     private lateinit var seenView: TextView
+
+    // Controles de la pestaña Permisos (checks 1 por 1 + pausa)
+    private lateinit var permSummaryBanner: TextView
+    private lateinit var permNotifBadge: TextView
+    private lateinit var permBatteryBadge: TextView
+    private lateinit var permPostBadge: TextView
+    private lateinit var permPostBtn: Button
+    private lateinit var toggleServiceBtn: Button
 
     private lateinit var tabInicioBtn: Button
     private lateinit var tabConexionBtn: Button
@@ -79,7 +94,7 @@ class MainActivity : Activity() {
             textSize = size
             setTextColor(Color.parseColor(color))
             if (bold) setTypeface(null, Typeface.BOLD)
-            setPadding(0, dp(6), 0, dp(4))
+            setPadding(0, dp(4), 0, dp(4))
         }
 
     private fun field(hint: String, value: String, secret: Boolean = false) =
@@ -119,6 +134,37 @@ class MainActivity : Activity() {
             setOnClickListener { onClick() }
         }
 
+    private fun permRow(title: String): Pair<LinearLayout, TextView> {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(4) }
+        }
+        row.addView(label(title, 14f, "#FFFFFF", bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val badge = TextView(this).apply {
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+        }
+        row.addView(badge)
+        return row to badge
+    }
+
+    private fun setPermBadge(badge: TextView, ok: Boolean) {
+        badge.text = if (ok) "✓ ACTIVO" else "PENDIENTE"
+        badge.setTextColor(Color.parseColor(if (ok) "#000000" else "#F59E0B"))
+        badge.background = boxBg(
+            Color.parseColor(if (ok) "#FFFFFF" else "#1F1605"),
+            Color.parseColor(if (ok) "#FFFFFF" else "#F59E0B"),
+            99
+        )
+    }
+
     private fun tabButton(text: String, tabIndex: Int) = Button(this).apply {
         this.text = text
         isAllCaps = false
@@ -151,13 +197,26 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(24), dp(16), dp(28))
+            setPadding(dp(16), dp(22), dp(16), dp(28))
             setBackgroundColor(Color.BLACK)
         }
 
-        // Encabezado
-        root.addView(label("Prexpe Sync", 25f, "#FFFFFF", bold = true))
-        root.addView(label("Lector automático de pagos (Fecha, Hora y Monto).", 13f, "#8A8A8A"))
+        // Encabezado con Logo
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.ic_launcher_foreground)
+            background = boxBg(Color.parseColor("#0D0D0D"), Color.parseColor("#2A2A2A"), 14)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(12) }
+        }
+        val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titleCol.addView(label("Prexpe Sync", 24f, "#FFFFFF", bold = true).apply { setPadding(0, 0, 0, 0) })
+        titleCol.addView(label("Verificación automática de pagos (0% CPU en reposo).", 12f, "#8A8A8A").apply { setPadding(0, 0, 0, 0) })
+        header.addView(logo)
+        header.addView(titleCol)
+        root.addView(header)
 
         // Barra de 3 Pestañas
         val tabBar = LinearLayout(this).apply {
@@ -166,7 +225,7 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(10)
+                topMargin = dp(12)
                 bottomMargin = dp(14)
             }
         }
@@ -178,7 +237,7 @@ class MainActivity : Activity() {
         tabBar.addView(tabPermisosBtn)
         root.addView(tabBar)
 
-        // --- PESTAÑA 1: INICIO (Estado + Notificaciones leídas) ---
+        // --- PESTAÑA 1: INICIO ---
         panelInicio = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panelInicio.addView(card {
             val row = LinearLayout(this@MainActivity).apply {
@@ -267,22 +326,70 @@ class MainActivity : Activity() {
         })
         root.addView(panelConexion)
 
-        // --- PESTAÑA 3: PERMISOS ---
+        // --- PESTAÑA 3: PERMISOS (1 por 1 con check + control de apagado) ---
         panelPermisos = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        permSummaryBanner = TextView(this).apply {
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(14) }
+        }
+        panelPermisos.addView(permSummaryBanner)
+
         panelPermisos.addView(card {
-            addView(label("Permisos 24/7 en Segundo Plano", 15f, "#FFFFFF", bold = true))
-            addView(label("Activa ambos permisos una sola vez para que Android no cierre el servicio.", 12f, "#8A8A8A"))
-            addView(btn("1. Activar acceso a notificaciones", primary = true) {
+            val (r1, b1) = permRow("1. Acceso a Notificaciones")
+            permNotifBadge = b1
+            addView(r1)
+            addView(label("Necesario para leer las alertas de Prexpe, Yape o Ligo al instante.", 12f, "#8A8A8A"))
+            addView(btn("Activar acceso a notificaciones", primary = true) {
                 startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             })
-            addView(btn("2. Quitar restricción de batería", primary = false) {
-                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+
+            val (r2, b2) = permRow("2. Batería sin restricciones")
+            permBatteryBadge = b2
+            r2.setPadding(0, dp(10), 0, 0)
+            addView(r2)
+            addView(label("Evita que Samsung/Android pause el envío con la pantalla apagada.", 12f, "#8A8A8A"))
+            addView(btn("Permitir sin restricción de batería", primary = false) {
+                openBatteryOptimization()
             })
+
+            val (r3, b3) = permRow("3. Notificación de servicio")
+            permPostBadge = b3
+            r3.setPadding(0, dp(10), 0, 0)
+            addView(r3)
+            addView(label("Mantiene el servicio activo en 2do plano aunque cierres la app.", 12f, "#8A8A8A"))
+            permPostBtn = btn("Permitir notificación de estado", primary = false) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+                }
+            }
+            addView(permPostBtn)
+        })
+
+        panelPermisos.addView(card {
+            addView(label("Control de Batería y Segundo Plano", 15f, "#FFFFFF", bold = true))
+            addView(label("Si no vas a recibir pagos, detén el servicio para que no vuelva a abrirse ni consuma batería.", 12f, "#8A8A8A"))
+            toggleServiceBtn = btn("Detener servicio en 2do plano", primary = false) {
+                if (PrexpeNotificationService.isPaused(this@MainActivity)) {
+                    PrexpeNotificationService.resume(this@MainActivity)
+                    toast("Servicio reanudado en 2do plano")
+                } else {
+                    PrexpeNotificationService.pause(this@MainActivity)
+                    toast("Servicio detenido. No consumirá batería.")
+                }
+                refresh()
+            }
+            addView(toggleServiceBtn)
             addView(btn("Reintentar envíos pendientes", primary = false) {
                 Thread { PrexpeNotificationService.flushQueue(applicationContext) }.start()
                 toast("Revisando cola...")
             })
-            addView(label("Tip Xiaomi/Redmi/Oppo: activa 'Inicio automático' (Autostart) en Ajustes de la app.", 11f, "#737373"))
+            addView(label("Tip Samsung One UI: Ajustes → Batería → Límites de uso en segundo plano → 'Apps que nunca se suspenden' → agrega Prexpe Sync.", 11f, "#737373"))
         })
         root.addView(panelPermisos)
 
@@ -294,9 +401,21 @@ class MainActivity : Activity() {
         })
     }
 
+    private fun openBatteryOptimization() {
+        try {
+            val i = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(i)
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
+    }
+
     override fun onResume() {
         super.onResume()
-        if (listenerEnabled()) {
+        if (listenerEnabled() && !PrexpeNotificationService.isPaused(this)) {
             PrexpeNotificationService.ensureForeground(this)
         }
         handler.post(ticker)
@@ -320,17 +439,72 @@ class MainActivity : Activity() {
         return flat.contains(packageName)
     }
 
+    private fun batteryUnrestricted(): Boolean {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return pm.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun postNotifGranted(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
     private fun refresh() {
-        val active = listenerEnabled()
+        val notifOk = listenerEnabled()
+        val battOk = batteryUnrestricted()
+        val postOk = postNotifGranted()
+        val paused = PrexpeNotificationService.isPaused(this)
         val prov = Store.get(this, "provider", "prexpe").uppercase()
-        statusPill.text = if (active) "ACTIVO • $prov" else "FALTA PERMISO"
-        statusPill.setTextColor(Color.parseColor(if (active) "#000000" else "#F59E0B"))
-        statusPill.background = boxBg(
-            Color.parseColor(if (active) "#FFFFFF" else "#1F1605"),
-            Color.parseColor(if (active) "#FFFFFF" else "#F59E0B"),
-            99
+
+        when {
+            paused -> {
+                statusPill.text = "PAUSADO"
+                statusPill.setTextColor(Color.parseColor("#9A9A9A"))
+                statusPill.background = boxBg(Color.parseColor("#141414"), Color.parseColor("#333333"), 99)
+            }
+            notifOk -> {
+                statusPill.text = "ACTIVO • $prov"
+                statusPill.setTextColor(Color.BLACK)
+                statusPill.background = boxBg(Color.WHITE, Color.WHITE, 99)
+            }
+            else -> {
+                statusPill.text = "FALTA PERMISO"
+                statusPill.setTextColor(Color.parseColor("#F59E0B"))
+                statusPill.background = boxBg(Color.parseColor("#1F1605"), Color.parseColor("#F59E0B"), 99)
+            }
+        }
+
+        // Actualizar checks de Permisos
+        setPermBadge(permNotifBadge, notifOk)
+        setPermBadge(permBatteryBadge, battOk)
+        setPermBadge(permPostBadge, postOk)
+        permPostBtn.visibility = if (postOk || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) View.GONE else View.VISIBLE
+
+        val allOk = notifOk && battOk && postOk
+        if (allOk) {
+            permSummaryBanner.text = "✓ Todos los permisos activos — Listo 24/7"
+            permSummaryBanner.setTextColor(Color.BLACK)
+            permSummaryBanner.background = boxBg(Color.WHITE, Color.WHITE, 12)
+        } else {
+            val missing = listOf(notifOk, battOk, postOk).count { !it }
+            permSummaryBanner.text = "Faltan $missing permiso(s) por activar (haz clic uno por uno)"
+            permSummaryBanner.setTextColor(Color.parseColor("#F59E0B"))
+            permSummaryBanner.background = boxBg(Color.parseColor("#1F1605"), Color.parseColor("#F59E0B"), 12)
+        }
+
+        toggleServiceBtn.text = if (paused) "Reanudar servicio en 2do plano" else "Detener servicio (modo ahorro)"
+        toggleServiceBtn.setTextColor(if (paused) Color.BLACK else Color.WHITE)
+        toggleServiceBtn.background = boxBg(
+            Color.parseColor(if (paused) "#FFFFFF" else "#1F1010"),
+            Color.parseColor(if (paused) "#FFFFFF" else "#7F1D1D"),
+            10
         )
-        queueView.text = "2do plano 24/7 • Solo leyendo: $prov • Cola: ${Store.queueSize(this)}"
+
+        val modeLabel = if (paused) "Detenido" else "2do plano (0% reposo)"
+        queueView.text = "$modeLabel • Solo leyendo: $prov • Cola: ${Store.queueSize(this)}"
         logView.text = Store.get(this, "log").ifBlank { "Sin notificaciones de pago todavía." }
         seenView.text = Store.get(this, "seen").ifBlank { "Aún no ha llegado ninguna alerta de $prov." }
     }
